@@ -51,8 +51,11 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// interruption ends — a pause the user chose always wins.
   bool _interruptionPaused = false;
 
-  /// Last published position, so a paused player does not spam the platform.
+  /// Last published position, queue key, and track identity so paused/1s ticks
+  /// do not spam Android MediaSession listeners with identical metadata.
   Duration _lastPosition = Duration.zero;
+  String _lastQueueKey = '';
+  String _lastTrackSignature = '';
 
 
   /// Configures the OS audio session. Safe to call from `main()` inside the
@@ -217,8 +220,26 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
     _lastPosition = position;
 
-    this.queue.add(queue.map(_toMediaItem).toList(growable: false));
-    mediaItem.add(track == null ? null : _toMediaItem(track));
+    final queueKey = queue.map((t) => t.id).join('\x00');
+    if (queueKey != _lastQueueKey) {
+      _lastQueueKey = queueKey;
+      this.queue.add(queue.map(_toMediaItem).toList(growable: false));
+    }
+
+    final trackSignature = track == null
+        ? ''
+        : '${track.id}|${track.title}|${track.artist}|${duration.inMilliseconds}';
+    if (trackSignature != _lastTrackSignature) {
+      _lastTrackSignature = trackSignature;
+      mediaItem.add(
+        track == null
+            ? null
+            : _toMediaItem(
+                track,
+                overrideDuration: duration > Duration.zero ? duration : null,
+              ),
+      );
+    }
 
     final processingState = switch (true) {
       _ when error != null => AudioProcessingState.error,
@@ -266,12 +287,12 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     RepeatMode.one => AudioServiceRepeatMode.one,
   };
 
-  MediaItem _toMediaItem(Track track) => MediaItem(
+  MediaItem _toMediaItem(Track track, {Duration? overrideDuration}) => MediaItem(
     id: track.id,
     title: track.title,
     artist: track.artist,
     album: track.album,
-    duration: track.duration > Duration.zero ? track.duration : null,
+    duration: overrideDuration ?? (track.duration > Duration.zero ? track.duration : null),
     artUri: track.imageUrl.isEmpty ? null : Uri.tryParse(track.imageUrl),
     extras: {
       'bitrate': track.bitrate,

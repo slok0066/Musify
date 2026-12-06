@@ -38,7 +38,6 @@ Future<void> main() async {
     return 'BUILD: $kBuildLabel\n'
         '${store.diagnostics()}\n'
         'CACHE: ready=${cache.isReady} bytes=${cache.cacheBytes.value}\n'
-        'STREAM: live=${cache.activeStreams}\n'
         'SETTINGS: wifi=${locator<SettingsService>().value.wifiQuality} '
         'mobile=${locator<SettingsService>().value.mobileQuality} '
         'instant=${locator<SettingsService>().value.instantStart}';

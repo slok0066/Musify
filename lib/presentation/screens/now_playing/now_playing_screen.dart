@@ -92,9 +92,12 @@ class _Face extends StatefulWidget {
 class _FaceState extends State<_Face> with WidgetsBindingObserver {
   VideoPlayerController? _videoController;
   String? _loadedTrackId;
+  String? _pendingCanvasTrackId;
   bool _canvasVisible = true;
   bool _loadingVideo = false;
   bool _hasCanvas = false;
+
+  static const Duration _canvasAudioLead = Duration(seconds: 2);
 
   @override
   void initState() {
@@ -102,7 +105,8 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     final track = widget.state.track;
     if (track != null) {
-      _loadCanvas(track);
+      _pendingCanvasTrackId = track.id;
+      _maybeStartCanvas(widget.state);
     }
   }
 
@@ -114,16 +118,29 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
 
     if (currentTrack?.id != oldTrack?.id) {
       _disposeVideo();
-      if (currentTrack != null) {
-        _loadCanvas(currentTrack);
-      }
-    } else if (widget.state.isPlaying != oldWidget.state.isPlaying) {
-      if (widget.state.isPlaying && _canvasVisible) {
-        _videoController?.play();
-      } else {
-        _videoController?.pause();
+      _pendingCanvasTrackId = currentTrack?.id;
+      _maybeStartCanvas(widget.state);
+    } else {
+      _maybeStartCanvas(widget.state);
+      if (widget.state.isPlaying != oldWidget.state.isPlaying) {
+        if (widget.state.isPlaying && _canvasVisible) {
+          _videoController?.play();
+        } else {
+          _videoController?.pause();
+        }
       }
     }
+  }
+
+  /// Defers canvas network resolution/download until audio has started and
+  /// played past initial startup so audio buffering never shares bandwidth.
+  void _maybeStartCanvas(PlayerState state) {
+    final track = state.track;
+    if (track == null || _pendingCanvasTrackId != track.id) return;
+    if (!state.isPlaying || state.isBuffering) return;
+    if (state.position < _canvasAudioLead) return;
+    _pendingCanvasTrackId = null;
+    _loadCanvas(track);
   }
 
   @override
@@ -271,7 +288,9 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
     _videoController?.dispose();
     _videoController = null;
     _loadedTrackId = null;
+    _pendingCanvasTrackId = null;
     _hasCanvas = false;
+    _loadingVideo = false;
   }
 
   @override

@@ -143,7 +143,7 @@ void configureDependencies() {
   locator.registerLazySingleton<PlaybackService>(
     () => PlaybackService(
       resolveSource: locator<MusicRepository>().resolvePlayable,
-      openStream: locator<MusicRepository>().openStream,
+      resolveFallback: locator<MusicRepository>().resolveFallback,
       completedPath: locator<MusicRepository>().completedPathFor,
       settings: locator<SettingsService>(),
     ),

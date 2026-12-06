@@ -52,11 +52,22 @@ class YoutubeService {
     unawaited(resolveAudioCandidate(track));
   }
 
+  /// Warms manifest URLs (no audio bytes) for top visible YouTube tracks.
+  void warmCandidates(Iterable<Track> tracks, {int max = 2}) {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    for (final track in tracks.take(max)) {
+      prefetchCandidate(track);
+    }
+  }
+
   /// YouTube results, or an empty list when every YouTube path failed.
   Future<List<Track>> search(String query, {int page = 1}) async {
     final explode = await _explodeSearch(query, page: page);
-    if (explode.isNotEmpty) return explode;
-    return _pipedSearch(query, page: page);
+    final results = explode.isNotEmpty ? explode : await _pipedSearch(query, page: page);
+    if (page == 1 && results.isNotEmpty) {
+      warmCandidates(results);
+    }
+    return results;
   }
 
   /// Path of a previous staging of [track] still in the temp folder, or `null`.
@@ -66,12 +77,8 @@ class YoutubeService {
     return _stagedFile(videoId);
   }
 
-  /// Resolves playable streaming audio candidates (AAC/MP4 preferred
-  /// for incremental fMP4 decoding) without performing a full download.
-  ///
-  /// Invidious proxy candidates are yielded first: their `/latest_version`
-  /// endpoint redirects to streams signed with a PO token, avoiding the 403
-  /// Forbidden errors returned by YouTube's direct CDN endpoints.
+  /// Resolves playable streaming audio candidates, trying direct `YoutubeApiClient.android`
+  /// first (fast & reliable) and falling back to Piped/Invidious only if needed.
   Stream<YtAudioCandidate> resolveAudioCandidates(Track track) async* {
     final videoId = track.videoId;
     if (videoId == null) return;
@@ -81,17 +88,8 @@ class YoutubeService {
       yield cached.candidate;
     }
 
-    for (final candidate in _invidiousCandidates(videoId)) {
-      _candidateCache[videoId] = _CachedCandidate(
-        candidate,
-        DateTime.now().add(const Duration(hours: 4)),
-      );
-      yield candidate;
-    }
-
     final direct = await _explodeCandidates(videoId);
-    for (final candidate
-        in rankYtAudio(direct).where((c) => c.itag == 140 || c.isAacMp4)) {
+    for (final candidate in rankYtAudio(direct)) {
       _candidateCache[videoId] = _CachedCandidate(
         candidate,
         DateTime.now().add(const Duration(hours: 4)),
@@ -100,8 +98,15 @@ class YoutubeService {
     }
 
     final piped = await _pipedCandidates(videoId);
-    for (final candidate
-        in rankYtAudio(piped).where((c) => c.itag == 140 || c.isAacMp4)) {
+    for (final candidate in rankYtAudio(piped)) {
+      _candidateCache[videoId] = _CachedCandidate(
+        candidate,
+        DateTime.now().add(const Duration(hours: 4)),
+      );
+      yield candidate;
+    }
+
+    for (final candidate in _invidiousCandidates(videoId)) {
       _candidateCache[videoId] = _CachedCandidate(
         candidate,
         DateTime.now().add(const Duration(hours: 4)),
@@ -134,14 +139,6 @@ class YoutubeService {
     final cached = await _stagedFile(videoId);
     if (cached != null) return cached;
 
-    final proxied = await _stageFirst(
-      track,
-      _invidiousCandidates(videoId),
-      maxAttempts: 1,
-      onProgress: onProgress,
-    );
-    if (proxied != null) return proxied;
-
     final staged = await _stageFirst(
       track,
       await _explodeCandidates(videoId),
@@ -157,6 +154,14 @@ class YoutubeService {
       onProgress: onProgress,
     );
     if (piped != null) return piped;
+
+    final proxied = await _stageFirst(
+      track,
+      _invidiousCandidates(videoId),
+      maxAttempts: 1,
+      onProgress: onProgress,
+    );
+    if (proxied != null) return proxied;
 
     debugPrint(
       'yt-first playback FAIL source=none title="${track.title}" '
@@ -393,32 +398,49 @@ class YoutubeService {
       part = File('${target.path}.part');
       if (part.existsSync()) await part.delete();
 
-      final response = await _dio.download(
-        candidate.url,
-        part.path,
-        deleteOnError: true,
-        options: Options(headers: {
-          'user-agent': candidate.userAgent,
-          // YouTube throttles a full GET to ~32 KB/s; a range request is not
-          // throttled and fetches the same whole file at full speed.
-          'range': 'bytes=0-',
-        }, receiveTimeout: YtFirstConfig.downloadTimeout),
-        onReceiveProgress: (received, total) {
-          if (total > 0) onProgress?.call(received / total);
-        },
-      );
-
-      // A dropped connection ends the body early without throwing, and the
-      // short MP4 then plays a few seconds and stops. Only a body of the
-      // promised size, and never an HTML error page, may be handed on.
-      final length = await part.length();
-      final declared = _declaredBytes(response.headers);
-      final type = response.headers.value(Headers.contentTypeHeader) ?? '';
-      if (type.contains('text/html')) {
-        throw FormatException('error page instead of audio ($length bytes)');
+      // Fetch in bounded 512 KB chunks so Google Video CDN never returns 403
+      // on unbounded `Range: bytes=0-`.
+      const chunkBytes = 512 * 1024;
+      var cursor = 0;
+      int? totalBytes;
+      final sink = part.openWrite();
+      try {
+        while (totalBytes == null || cursor < totalBytes) {
+          final end = totalBytes == null
+              ? cursor + chunkBytes - 1
+              : (cursor + chunkBytes - 1).clamp(cursor, totalBytes - 1);
+          final response = await _dio.get<List<int>>(
+            candidate.url,
+            options: Options(
+              responseType: ResponseType.bytes,
+              headers: {
+                'user-agent': candidate.userAgent,
+                'range': 'bytes=$cursor-$end',
+              },
+              receiveTimeout: YtFirstConfig.downloadTimeout,
+            ),
+          );
+          final type = response.headers.value(Headers.contentTypeHeader) ?? '';
+          if (type.contains('text/html')) {
+            throw const FormatException('error page instead of audio');
+          }
+          totalBytes ??= _declaredBytes(response.headers);
+          final chunk = response.data ?? const <int>[];
+          if (chunk.isEmpty) break;
+          sink.add(chunk);
+          cursor += chunk.length;
+          if (totalBytes != null && totalBytes > 0) {
+            onProgress?.call((cursor / totalBytes).clamp(0.0, 1.0));
+          }
+          if (response.statusCode == 200) break;
+        }
+      } finally {
+        await sink.close();
       }
-      if (length == 0 || (declared != null && length != declared)) {
-        throw FormatException('body is $length of ${declared ?? '?'} bytes');
+
+      final length = await part.length();
+      if (length == 0 || (totalBytes != null && length != totalBytes)) {
+        throw FormatException('body is $length of ${totalBytes ?? '?'} bytes');
       }
 
       if (target.existsSync()) await target.delete();

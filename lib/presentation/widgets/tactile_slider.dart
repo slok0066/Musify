@@ -341,8 +341,9 @@ class _TactileSeekBarState extends State<TactileSeekBar> {
     // The engine has caught up with the seeked target: release the lock.
     // A seek that never lands keeps the lock, and the 350 ms debounce set in
     // `onChangeEnd` returns the thumb to the real playhead.
-    if (diff < 400) {
+    if (diff < 600) {
       _seekDebounceTimer?.cancel();
+      _seekIssued = false;
       _dragMilliseconds = null;
     }
   }
@@ -440,7 +441,7 @@ class _TactileSeekBarState extends State<TactileSeekBar> {
                           widget.onSeek(Duration(milliseconds: val.round()));
                           Haptics.commit();
                           _seekDebounceTimer?.cancel();
-                          _seekDebounceTimer = Timer(const Duration(milliseconds: 350), () {
+                          _seekDebounceTimer = Timer(const Duration(milliseconds: 1200), () {
                             if (mounted) {
                               setState(() {
                                 _seekIssued = false;

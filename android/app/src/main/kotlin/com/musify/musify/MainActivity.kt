@@ -8,7 +8,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.just_audio.AudioPlayer
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.nio.ByteBuffer
@@ -27,6 +29,66 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Register Musify's custom Media3 AudioProcessor factory before any just_audio player boots.
+        AudioPlayer.audioProcessorHook = AudioPlayer.AudioProcessorHook {
+            arrayOf(Spatial8DAudioProcessor())
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.musify.musify/audio_dsp",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "set8DEnabled" -> {
+                    Spatial8DDspState.enabled8D = call.argument<Boolean>("enabled") ?: false
+                    result.success(null)
+                }
+                "update8DParameters" -> {
+                    call.argument<Double>("orbitSeconds")?.let {
+                        Spatial8DDspState.orbitSeconds = it.coerceIn(5.0, 20.0)
+                    }
+                    call.argument<Double>("reverbMix")?.let {
+                        Spatial8DDspState.reverbMix = it.coerceIn(0.0, 0.5)
+                    }
+                    call.argument<Boolean>("rearLowPass")?.let {
+                        Spatial8DDspState.rearLowPassEnabled = it
+                    }
+                    result.success(null)
+                }
+                "setEqualizer" -> {
+                    val enabled = call.argument<Boolean>("enabled")
+                    val gains = call.argument<List<Double>>("gains")
+                    Spatial8DDspState.updateEq(enabled, gains)
+                    result.success(null)
+                }
+                "setBassBoost" -> {
+                    val boost = call.argument<Double>("boost") ?: 0.0
+                    Spatial8DDspState.updateBassBoost(boost)
+                    result.success(null)
+                }
+                "setVisualizerActive" -> {
+                    Spatial8DDspState.visualizerActive = call.argument<Boolean>("active") ?: false
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.musify.musify/audio_fft",
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                Spatial8DDspState.fftSink = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                Spatial8DDspState.fftSink = null
+                Spatial8DDspState.visualizerActive = false
+            }
+        })
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.musify.musify/canvas_remux",

@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:musify/data/models/track.dart';
 import 'package:musify/data/repositories/library_repository.dart';
@@ -124,6 +127,82 @@ void main() {
       player.setRepeatMode(RepeatMode.all);
       await player.skipToNext();
       expect(player.queueIndex.value, 0);
+    });
+  });
+
+  group('Native DSP & FFT channel bridge', () {
+    test('forwards 8D, EQ, Bass Boost, and Visualizer calls over MethodChannel',
+        () async {
+      final calls = <MethodCall>[];
+      const channel = MethodChannel('com.musify.musify/audio_dsp');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      await player.set8DEnabled(true);
+      player.update8DParameters(
+        orbitSeconds: 14.0,
+        reverbMix: 0.35,
+        rearLowPass: false,
+      );
+      player.setEqualizer(enabled: true, presetName: 'Bass Boost');
+      player.setBassBoost(1.8);
+      await Future<void>.delayed(Duration.zero);
+
+      final methods = calls.map((c) => c.method).toList();
+      expect(methods, contains('set8DEnabled'));
+      expect(methods, contains('update8DParameters'));
+      expect(methods, contains('setEqualizer'));
+      expect(methods, contains('setBassBoost'));
+
+      final paramsCall = calls.lastWhere((c) => c.method == 'update8DParameters');
+      expect((paramsCall.arguments as Map)['orbitSeconds'], 14.0);
+      expect((paramsCall.arguments as Map)['reverbMix'], 0.35);
+      expect((paramsCall.arguments as Map)['rearLowPass'], isFalse);
+
+      final bassCall = calls.lastWhere((c) => c.method == 'setBassBoost');
+      expect((bassCall.arguments as Map)['boost'], 1.8);
+    });
+
+    test('forwards native FFT frames from EventChannel to fftStream', () async {
+      const fftChannel = MethodChannel('com.musify.musify/audio_fft');
+      const dspChannel = MethodChannel('com.musify.musify/audio_dsp');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(dspChannel, (_) async => null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(fftChannel, (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(dspChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(fftChannel, null);
+      });
+
+      final frames = <Float32List>[];
+      final sub = player.fftStream.listen(frames.add);
+      addTearDown(sub.cancel);
+
+      await player.setVisualizerActive(true);
+      final encoded = const StandardMethodCodec().encodeSuccessEnvelope(
+        Float32List.fromList([-20.0, -45.0, -90.0]),
+      );
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+        'com.musify.musify/audio_fft',
+        encoded,
+        (_) {},
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(frames, hasLength(1));
+      expect(frames.single, hasLength(3));
+      expect(frames.single[0], closeTo(-20.0, 0.01));
     });
   });
 }

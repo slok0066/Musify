@@ -1,7 +1,7 @@
 name: musify
 description: Full Spotify-Class Swiss-Minimalist Android Music App with Real-Time 8D Audio.
 publish_to: 'none'
-version: 3.1.0+47
+version: 4.0.0+48
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -10,8 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # Core C++ 3D Audio Engine & Background Service (NO media_kit)
-  flutter_soloud: ^5.2.1
+  # Core Audio Engine (Media3 ExoPlayer via vendored just_audio_android) & Background Service
+  just_audio: ^0.10.6
   audio_service: ^0.18.19
   audio_session: ^0.2.4
 
@@ -41,6 +41,10 @@ dependencies:
   masko_player: ^0.1.17
   video_player: ^2.9.2
   youtube_explode_dart: ^3.1.0
+
+dependency_overrides:
+  just_audio:
+    path: packages/just_audio_android
 
 dev_dependencies:
   flutter_test:

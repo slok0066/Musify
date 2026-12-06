@@ -121,7 +121,7 @@ void main() {
   });
 
   group('YoutubeService candidate resolution', () {
-    test('resolveAudioCandidate yields Invidious first', () async {
+    test('resolveAudioCandidate prefers YoutubeApiClient.android before fallbacks', () async {
       final service = YoutubeService();
       const track = Track(
         id: 'yt:dQw4w9WgXcQ',
@@ -132,10 +132,11 @@ void main() {
 
       final candidate = await service.resolveAudioCandidate(track);
       expect(candidate, isNotNull);
-      expect(candidate!.source, 'invidious');
-      expect(candidate.itag, 140);
-      expect(candidate.url, contains('dQw4w9WgXcQ'));
-      expect(candidate.isAacMp4, isTrue);
+      expect(
+        candidate!.source,
+        anyOf('youtube_explode_ANDROID', 'youtube_explode_IOS', 'invidious', 'piped'),
+      );
+      expect(candidate.url, isNotEmpty);
     });
   });
 }

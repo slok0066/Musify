@@ -1,8 +1,8 @@
 {
-  "version": "3.1.0",
-  "build": 47,
-  "release_notes": "• Smooth Native Video Canvas Playback: Switched to hardware SurfaceView platform rendering to eliminate 15 FPS throttling and random frame stalls\n• Zero-Freeze 10–15s HD YouTube Canvas Loops: Downloads bounded HD DASH clips and losslessly remuxes them locally via Android MediaExtractor + MediaMuxer\n• Instant Per-Track Disk Cache: Reuses remuxed clips on repeat plays with zero network I/O\n• Reduced Now Playing UI Overhead: Eliminated 4×/sec overlay rebuilds over the live video canvas\n• Apple Music 1080p Canvas Preserved: Unchanged studio-grade playback",
-  "download_url": "https://github.com/slok0066/Musify/releases/download/v3.1.0/app-arm64-v8a-release.apk",
-  "apk_url": "https://github.com/slok0066/Musify/releases/download/v3.1.0/app-arm64-v8a-release.apk",
+  "version": "4.0.0",
+  "build": 48,
+  "release_notes": "• Media3 ExoPlayer Audio Engine: Switched from SoLoud to just_audio + Android Media3 ExoPlayer for fast track start, low-latency seeking (250ms start / 400ms rebuffer / 25s back-buffer), and gapless/crossfade playback\n• Full Custom Kotlin Audio DSP: Live 8D Spatial Orbit (rear LPF + Haas ITD + Freeverb hall reverb), 10-band EQ, Bass Boost, and 256-point Radix-2 FFT visualizer via vendored AudioProcessor hook\n• Bounded 512 KB YouTube Range Streaming: Prevents Google CDN HTTP 403s with RAM chunk caching, instant seek cancellation, and YoutubeApiClient.android-first resolution\n• Canvas Bandwidth Deferral: Delays Canvas video fetch until audio plays smoothly past 2s so song startup stays fast\n• Cleaner Queue & Persistent Cache: Deduplicated MediaSession updates and kept stream cache across launches",
+  "download_url": "https://github.com/slok0066/Musify/releases/download/v4.0.0/app-arm64-v8a-release.apk",
+  "apk_url": "https://github.com/slok0066/Musify/releases/download/v4.0.0/app-arm64-v8a-release.apk",
   "mandatory": false
 }

@@ -9,6 +9,7 @@ import '../../services/network_monitor.dart';
 import '../../services/player/playback_service.dart';
 import '../../services/settings_service.dart';
 import '../../services/yt_first/yt_first_config.dart';
+import '../../services/yt_first/yt_first_search.dart';
 import '../../services/yt_first/youtube_service.dart';
 import '../datasources/artwork_client.dart';
 import '../datasources/canvas_client.dart';
@@ -235,26 +236,25 @@ class MusicRepository {
     ValueChanged<double?>? onProgress,
     bool prefetch = false,
   }) async {
-    // 1. A real offline download always wins — it needs no network at all.
-    final downloaded = _existingPath(track.localPath);
+    // 1. A real offline download or complete stream-cache file always wins.
+    final downloaded = _existingPath(track.localPath) ?? completedPathFor(track);
     if (downloaded != null) {
       return PlayableSource(path: downloaded, isLocalFile: true, bitrate: 320);
     }
 
     if (!_network.isOnline.value && !prefetch) {
-      // Offline and not cached: let the caller show the offline message rather
-      // than hanging on a DNS timeout.
-      final cachedOnly = await _cachedOnlySource(track);
-      return cachedOnly;
+      return await _cachedOnlySource(track);
     }
 
-    // YouTube resolves a fresh URL on every tap, never from a cache. A failed
-    // stream retries once inside the service, then we match the same song on
-    // Saavn. Prefetch is skipped: the next tap must resolve fresh.
+    // YouTube: check staged file, else stream via bounded 512 KB range source
+    // (trying YoutubeApiClient.android first), with Saavn match as fallback.
     if (track.isYouTube) {
-      if (prefetch) return null;
+      if (prefetch) {
+        if (_ytFirst) _youtube.prefetchCandidate(track);
+        return null;
+      }
       if (_ytFirst) {
-        final staged = await _youtube.stage(track, onProgress: onProgress);
+        final staged = await _youtube.stagedPath(track);
         if (staged != null) {
           return PlayableSource(
             path: staged,
@@ -262,13 +262,23 @@ class MusicRepository {
             bitrate: track.bitrate,
           );
         }
+        await for (final candidate in _youtube.resolveAudioCandidates(track)) {
+          return PlayableSource(
+            path: candidate.url,
+            isLocalFile: false,
+            bitrate: candidate.bitrateKbps,
+            headers: {'user-agent': candidate.userAgent},
+            useBoundedRange: true,
+            contentType: candidate.container == YtContainer.webm
+                ? 'audio/webm'
+                : 'audio/mp4',
+          );
+        }
       }
-      final fallback = await _saavnMatchFor(track);
-      if (fallback == null) return null;
-      return resolvePlayable(fallback, onProgress: onProgress);
+      return resolveFallback(track, onProgress: onProgress);
     }
 
-    // 2. Walk the renditions from best to worst.
+    // 2. Walk JioSaavn renditions from best to worst.
     final ladder = renditionLadder(target: targetBitrate, has320: track.has320);
     String? lastResortUrl;
 
@@ -287,6 +297,22 @@ class MusicRepository {
         );
       }
 
+      if (_settings.value.instantStart) {
+        // Let ExoPlayer finish its initial buffer before prefetching the whole file.
+        unawaited(
+          Future<void>.delayed(const Duration(seconds: 2), () {
+            if (_network.isOnline.value) {
+              unawaited(_cache.prefetch(url: url, fileName: fileName));
+            }
+          }),
+        );
+        return PlayableSource(
+          path: url,
+          isLocalFile: false,
+          bitrate: kbps,
+        );
+      }
+
       final staged = await _cache.ensure(
         url: url,
         fileName: fileName,
@@ -299,12 +325,21 @@ class MusicRepository {
       lastResortUrl ??= url;
     }
 
-    // 3. Nothing could be staged — hand the engine a raw URL and let SoLoud
-    //    stream it directly. Slower to start, but it still plays.
     if (lastResortUrl != null) {
       return PlayableSource(path: lastResortUrl, isLocalFile: false, bitrate: 160);
     }
     return null;
+  }
+
+  /// Resolves a Saavn fallback source if a YouTube stream fails during ExoPlayer load.
+  Future<PlayableSource?> resolveFallback(
+    Track track, {
+    ValueChanged<double?>? onProgress,
+  }) async {
+    if (!track.isYouTube) return null;
+    final fallback = await _saavnMatchFor(track);
+    if (fallback == null) return null;
+    return resolvePlayable(fallback, onProgress: onProgress);
   }
 
   /// The renditions worth trying, best first.
@@ -320,99 +355,8 @@ class MusicRepository {
     return out.isEmpty ? const [96] : out;
   }
 
-  /// Resolves [track] to a source that can be read **while it downloads**, for
-  /// the progressive decoder. Nothing is waited for: the caller gets a
-  /// [StreamSession] and pulls bytes out of it as it needs them.
-  ///
-  /// The order is deliberate:
-  ///
-  /// 1. any complete local copy — an offline download, then the stream cache;
-  ///    both need no network at all and skip the whole-file decode that made
-  ///    replays slow,
-  /// 2. otherwise a live transfer over the best rendition the catalogue has.
-  ///
-  /// Returns `null` when nothing can be streamed; the caller then falls back to
-  /// [resolvePlayable]'s staged download.
-  Future<StreamSource?> openStream(Track track) async {
-    if (track.isYouTube) {
-      if (!_ytFirst) return null;
-      final staged = await _youtube.stagedPath(track);
-      if (staged != null) {
-        final session = StreamSession.overFile(staged);
-        if (session != null) {
-          return StreamSource(session: session, url: '', bitrate: 128);
-        }
-      }
-      await for (final candidate in _youtube.resolveAudioCandidates(track)) {
-        final fileName = 'yt_${track.videoId}_${candidate.itag}.m4a';
-        final session = await _cache.openStream(
-          url: candidate.url,
-          fileName: fileName,
-          headers: {'user-agent': candidate.userAgent},
-        );
-        if (session == null) continue;
-        final total = session.total;
-        if (total == null || total < 64 * 1024) {
-          session.release();
-          continue;
-        }
-        return StreamSource(
-          session: session,
-          url: candidate.url,
-          bitrate: candidate.bitrateKbps,
-        );
-      }
-      return null;
-    }
-    final loopback = await _completeSession(track);
-    if (loopback != null) return loopback;
-
-    if (!_network.isOnline.value) return null;
-
-    for (final kbps
-        in renditionLadder(target: targetBitrate, has320: track.has320)) {
-      final url = await _saavn.resolveStreamUrl(track.id, preferredKbps: kbps);
-      if (url == null || url.isEmpty) continue;
-
-      final fileName = MediaCache.downloadFileName(songId: track.id, kbps: kbps);
-      final session = await _cache.openStream(url: url, fileName: fileName);
-      if (session == null) continue;
-
-      final total = session.total;
-      if (total == null || total < 64 * 1024) {
-        session.release();
-        continue;
-      }
-      return StreamSource(session: session, url: url, bitrate: kbps);
-    }
-    return null;
-  }
-
-  /// A [StreamSource] over a complete local copy of [track], or `null`.
-  Future<StreamSource?> _completeSession(Track track) async {
-    final local = _existingPath(track.localPath);
-    if (local != null) {
-      final session = StreamSession.overFile(local);
-      if (session != null) {
-        return StreamSource(session: session, url: '', bitrate: 320);
-      }
-    }
-    for (final kbps in const [320, 160, 96]) {
-      final path = completedPathFor(track, kbps: kbps);
-      if (path == null) continue;
-      final session = StreamSession.overFile(path);
-      if (session != null) {
-        return StreamSource(session: session, url: '', bitrate: kbps);
-      }
-    }
-    return null;
-  }
-
   /// Path of a complete local copy of [track] — a download or a cache entry —
   /// or `null` when the file is not whole on disk.
-  ///
-  /// Used by the crossfader, which needs a file it can hand to the engine
-  /// *right now*, and by [openStream]'s offline branch.
   String? completedPathFor(Track track, {int? kbps}) {
     final rates = kbps != null ? [kbps] : const [320, 160, 96];
     for (final rate in rates) {
