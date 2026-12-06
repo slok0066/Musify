@@ -105,8 +105,10 @@ class PlaybackService {
 
   AudioPlayer? _player;
   AudioPlayer? _crossfadeIncoming;
+  AudioPlayer? _crossfadeOutgoing;
   BoundedRangeAudioSource? _activeBoundedSource;
   BoundedRangeAudioSource? _incomingBoundedSource;
+  BoundedRangeAudioSource? _outgoingBoundedSource;
 
   final List<StreamSubscription<dynamic>> _playerSubs = [];
   StreamSubscription<dynamic>? _fftSub;
@@ -135,6 +137,8 @@ class PlaybackService {
   bool get engineReady => _engineReady;
 
   AudioPlayer _createPlayer() => AudioPlayer(
+        handleInterruptions: false,
+        handleAudioSessionActivation: false,
         audioLoadConfiguration: const AudioLoadConfiguration(
           androidLoadControl: AndroidLoadControl(
             minBufferDuration: Duration(seconds: 20),
@@ -831,6 +835,8 @@ class PlaybackService {
       unawaited(incoming.play());
 
       // Promote incoming player immediately so UI & lock screen advance cleanly.
+      _crossfadeOutgoing = outgoing;
+      _outgoingBoundedSource = outgoingBounded;
       _player = incoming;
       _crossfadeIncoming = null;
       _activeBoundedSource = null;
@@ -859,6 +865,8 @@ class PlaybackService {
           t.cancel();
           _crossfadeTimer = null;
           _crossfading = false;
+          _crossfadeOutgoing = null;
+          _outgoingBoundedSource = null;
           unawaited(outgoing?.stop());
           unawaited(outgoing?.dispose());
           outgoingBounded?.dispose();
@@ -892,6 +900,15 @@ class PlaybackService {
     }
     _incomingBoundedSource?.dispose();
     _incomingBoundedSource = null;
+    final outgoing = _crossfadeOutgoing;
+    _crossfadeOutgoing = null;
+    if (outgoing != null) {
+      unawaited(outgoing.stop());
+      unawaited(outgoing.dispose());
+    }
+    _outgoingBoundedSource?.dispose();
+    _outgoingBoundedSource = null;
+    unawaited(_player?.setVolume(_effectiveVolume()));
   }
 
   Future<void> set8DEnabled(bool enabled) async {

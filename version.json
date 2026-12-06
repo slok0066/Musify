@@ -1,8 +1,8 @@
 {
-  "version": "4.0.0",
-  "build": 48,
-  "release_notes": "• Media3 ExoPlayer Audio Engine: Switched from SoLoud to just_audio + Android Media3 ExoPlayer for fast track start, low-latency seeking (250ms start / 400ms rebuffer / 25s back-buffer), and gapless/crossfade playback\n• Full Custom Kotlin Audio DSP: Live 8D Spatial Orbit (rear LPF + Haas ITD + Freeverb hall reverb), 10-band EQ, Bass Boost, and 256-point Radix-2 FFT visualizer via vendored AudioProcessor hook\n• Bounded 512 KB YouTube Range Streaming: Prevents Google CDN HTTP 403s with RAM chunk caching, instant seek cancellation, and YoutubeApiClient.android-first resolution\n• Canvas Bandwidth Deferral: Delays Canvas video fetch until audio plays smoothly past 2s so song startup stays fast\n• Cleaner Queue & Persistent Cache: Deduplicated MediaSession updates and kept stream cache across launches",
-  "download_url": "https://github.com/slok0066/Musify/releases/download/v4.0.0/app-arm64-v8a-release.apk",
-  "apk_url": "https://github.com/slok0066/Musify/releases/download/v4.0.0/app-arm64-v8a-release.apk",
+  "version": "4.1.0",
+  "build": 49,
+  "release_notes": "• Background Audio Hardening: Eliminates silent playback after audio-focus transitions with unified AudioSession ownership and NaN-safe Kotlin 8D DSP\n• Home Discovery Rails: Added Browse Categories, Radio Stations, Genres & Vibes, and By Decade with JioSaavn editorial artwork and curated radio playlists\n• Minimal Update Alerts: Background JobScheduler checks with clean Android lockscreen & notification shade update alerts\n• Bottom Dock Scroll Fix: Added dynamic dock clearance across playlists, albums, library, search, and settings so the last songs are never hidden",
+  "download_url": "https://github.com/slok0066/Musify/releases/download/v4.1.0/app-arm64-v8a-release.apk",
+  "apk_url": "https://github.com/slok0066/Musify/releases/download/v4.1.0/app-arm64-v8a-release.apk",
   "mandatory": false
 }

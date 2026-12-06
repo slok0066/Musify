@@ -297,4 +297,55 @@ void main() {
 
     expect(submittedName, 'Alex');
   });
+
+  testWidgets('nested detail list clears extendBody bottom dock cleanly',
+      (tester) async {
+    var tappedLast = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          extendBody: true,
+          bottomNavigationBar: const SizedBox(
+            height: 150,
+            child: ColoredBox(color: Colors.black),
+          ),
+          body: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Builder(
+                  builder: (context) => ListView(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.paddingOf(context).bottom +
+                          SwissGrid.lg,
+                    ),
+                    children: [
+                      for (var i = 0; i < 20; i++)
+                        ListTile(
+                          title: Text('TRACK $i'),
+                          onTap: i == 19 ? () => tappedLast = true : null,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final lastTile = find.text('TRACK 19');
+    await tester.scrollUntilVisible(lastTile, 300,
+        scrollable: find.byType(Scrollable));
+    await tester.pumpAndSettle();
+
+    final rect = tester.getRect(lastTile);
+    // Viewport height is 600; 150px dock sits from y=450..600.
+    expect(rect.bottom, lessThanOrEqualTo(450));
+
+    await tester.tap(lastTile);
+    expect(tappedLast, isTrue);
+  });
 }

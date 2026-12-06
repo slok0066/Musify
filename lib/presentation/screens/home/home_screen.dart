@@ -11,6 +11,7 @@ import '../../../data/models/track.dart';
 import '../../../data/repositories/music_repository.dart';
 import '../../../services/service_locator.dart';
 import '../../cubits/home_cubit.dart';
+import '../../cubits/library_cubit.dart';
 import '../../cubits/navigation_cubit.dart';
 import '../../cubits/player_cubit.dart';
 import '../../navigation.dart';
@@ -110,7 +111,11 @@ class _Body extends StatelessWidget {
               state.filter == HomeFilter.offline)
             SliverToBoxAdapter(child: _QuickSongRail(state: state)),
           ..._sections(context, state),
-          const SliverToBoxAdapter(child: SizedBox(height: 140)),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+            ),
+          ),
         ],
       ],
     );
@@ -178,6 +183,7 @@ class _Body extends StatelessWidget {
         ),
       if (artists.isNotEmpty)
         _artistRail(context, artists),
+      ..._discoverySections(context),
       ..._catalogueSections(context, state),
     ];
   }
@@ -225,6 +231,7 @@ class _Body extends StatelessWidget {
             ),
         ],
       ),
+      ..._discoverySections(context),
       ..._catalogueSections(context, state),
     ];
   }
@@ -322,6 +329,278 @@ class _Body extends StatelessWidget {
       ),
     ];
   }
+
+  /// Browse Categories, Radio Stations, Genres & Vibes, and By Decade —
+  /// shared flat horizontal cards matching the rest of Home.
+  List<Widget> _discoverySections(BuildContext context) {
+    return [
+      _discoveryRail(context, 'BROWSE CATEGORIES', _browseCategories),
+      _discoveryRail(context, 'RADIO STATIONS', _radioStations),
+      _discoveryRail(context, 'GENRES & VIBES', _genreVibes),
+      _discoveryRail(context, 'BY DECADE', _decades),
+    ];
+  }
+
+  Widget _discoveryRail(
+    BuildContext context,
+    String title,
+    List<_DiscoveryCardItem> items,
+  ) {
+    return _rail(
+      title,
+      [
+        for (final item in items)
+          _HomeDiscoveryCard(
+            item: item,
+            onTap: () => item.isRadio
+                ? _playRadioStation(context, item)
+                : openCollection(
+                    context,
+                    Collection(
+                      id: item.playlistId ??
+                          'discover_${item.code.toLowerCase()}',
+                      title: item.queryTitle,
+                      kind: item.playlistId != null
+                          ? CollectionKind.playlist
+                          : CollectionKind.genre,
+                      subtitle: item.subtitle,
+                      imageUrl: item.imageUrl,
+                    ),
+                  ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _playRadioStation(
+    BuildContext context,
+    _DiscoveryCardItem station,
+  ) async {
+    final player = context.read<PlayerCubit>();
+    final library = context.read<LibraryCubit>();
+    try {
+      final detail = await locator<MusicRepository>().loadCollection(
+        Collection(
+          id: station.playlistId ?? 'radio_${station.code.toLowerCase()}',
+          title: station.queryTitle,
+          kind: station.playlistId != null
+              ? CollectionKind.playlist
+              : CollectionKind.genre,
+          subtitle: station.subtitle,
+          imageUrl: station.imageUrl,
+        ),
+      );
+      if (!context.mounted) return;
+      final tracks = detail?.tracks ??
+          await locator<MusicRepository>().moodTracks(station.queryTitle);
+      if (!context.mounted) return;
+      if (tracks.isEmpty) {
+        library.showToast('COULD NOT TUNE ${station.title.toUpperCase()}');
+        return;
+      }
+      if (station.enable8D && !player.state.is8D) {
+        unawaited(player.set8D(true));
+      }
+      await player.playCollection(
+        tracks,
+        source: 'RADIO // ${station.title.toUpperCase()}',
+        shuffle: true,
+      );
+      if (context.mounted) {
+        library.showToast('TUNED TO ${station.title.toUpperCase()}');
+      }
+    } catch (_) {
+      if (context.mounted) {
+        library.showToast('COULD NOT TUNE ${station.title.toUpperCase()}');
+      }
+    }
+  }
+
+  static const List<_DiscoveryCardItem> _browseCategories = [
+    _DiscoveryCardItem(
+      code: 'HINDI',
+      title: 'Bollywood',
+      subtitle: 'Charts & soundtracks',
+      queryTitle: 'Hindi: India Superhits Top 50',
+      playlistId: '1134543272',
+      imageUrl: 'https://c.saavncdn.com/editorial/Hindi-IndiaSuperhitsTop50_20261127060604_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: '8D',
+      title: '8D Spatial',
+      subtitle: 'Headphone mixes',
+      queryTitle: 'Best Of Pop - Hindi',
+      playlistId: '940775963',
+      imageUrl: 'https://c.saavncdn.com/editorial/BestOfPopHindi_20260909061506_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'LO-FI',
+      title: 'Lo-Fi & Focus',
+      subtitle: 'Chill & instrumental',
+      queryTitle: 'Retro Chill',
+      playlistId: '101462681',
+      imageUrl: 'https://c.saavncdn.com/editorial/RetroChill_20250626045906_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'DRIVE',
+      title: 'Night Drive',
+      subtitle: 'Slow & atmospheric',
+      queryTitle: 'Late Night Marine Drives',
+      playlistId: '775182473',
+      imageUrl: 'https://c.saavncdn.com/editorial/LateNightMarineDrives_20240918055148_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'BASS',
+      title: 'Workout',
+      subtitle: 'High-energy bass',
+      queryTitle: 'Bollywood Workout Hits',
+      playlistId: '1200360637',
+      imageUrl: 'https://c.saavncdn.com/editorial/BollywoodWorkoutHits_20230925070507_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'INDIE',
+      title: 'Indie & Unplugged',
+      subtitle: 'Acoustic sessions',
+      queryTitle: 'Best Of Indie - Hindi',
+      playlistId: '107605145',
+      imageUrl: 'https://c.saavncdn.com/editorial/BestOfIndieHindi_20260909051714_500x500.jpg',
+    ),
+  ];
+
+  static const List<_DiscoveryCardItem> _radioStations = [
+    _DiscoveryCardItem(
+      code: 'FM 01',
+      title: 'Arijit Radio',
+      subtitle: 'Romantic & soulful',
+      queryTitle: 'Arijit Singh Love Songs Hindi',
+      playlistId: '10301457',
+      imageUrl: 'https://c.saavncdn.com/editorial/ArijitSinghLoveSongsHindi_20240226083414_500x500.jpg',
+      isRadio: true,
+    ),
+    _DiscoveryCardItem(
+      code: 'FM 02',
+      title: 'Lo-Fi 24/7',
+      subtitle: 'Study & coding',
+      queryTitle: 'Chill Maaro: Lo-Fi Mix',
+      playlistId: '1079336813',
+      imageUrl: 'https://c.saavncdn.com/editorial/ChillMaaro-LoFiMix_20260403095103_500x500.jpg',
+      isRadio: true,
+    ),
+    _DiscoveryCardItem(
+      code: 'FM 03',
+      title: '90s Bollywood',
+      subtitle: 'Evergreen hits',
+      queryTitle: 'Hindi 1990s',
+      playlistId: '1167751266',
+      imageUrl: 'https://c.saavncdn.com/editorial/charts_Hindi1990s_136920_20240408061858_500x500.jpg',
+      isRadio: true,
+    ),
+    _DiscoveryCardItem(
+      code: 'FM 04',
+      title: 'Global Charts',
+      subtitle: 'Pop & hip-hop',
+      queryTitle: 'International : India Superhits Top 50',
+      playlistId: '1134595537',
+      imageUrl: 'https://c.saavncdn.com/editorial/International-IndiaSuperhitsTop50_20261204064806_500x500.jpg',
+      isRadio: true,
+    ),
+    _DiscoveryCardItem(
+      code: 'FM 05',
+      title: 'Midnight 8D',
+      subtitle: 'Orbit & ambient',
+      queryTitle: 'Chill Karo Na',
+      playlistId: '1191141825',
+      imageUrl: 'https://c.saavncdn.com/editorial/ChillKaroNa_20240315054046_500x500.jpg',
+      isRadio: true,
+      enable8D: true,
+    ),
+  ];
+
+  static const List<_DiscoveryCardItem> _genreVibes = [
+    _DiscoveryCardItem(
+      code: 'PUNJABI',
+      title: 'Punjabi Beats',
+      subtitle: 'Bhangra & urban',
+      queryTitle: 'Punjabi: India Superhits Top 50',
+      playlistId: '1134543511',
+      imageUrl: 'https://c.saavncdn.com/editorial/Punjabi-IndiaSuperhitsTop50_20261204044510_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'HIP-HOP',
+      title: 'Hip-Hop & Rap',
+      subtitle: 'Desi & global',
+      queryTitle: 'Sirf Rap',
+      playlistId: '652235923',
+      imageUrl: 'https://c.saavncdn.com/editorial/SoLitHipHop_20250102083337_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'SUFI',
+      title: 'Sufi & Ghazals',
+      subtitle: 'Acoustic & timeless',
+      queryTitle: 'Sirf Sufi',
+      playlistId: '4764516',
+      imageUrl: 'https://c.saavncdn.com/editorial/SirfSufi_20250311114315_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'POP',
+      title: 'Global Pop',
+      subtitle: 'International hits',
+      queryTitle: 'Global Pop',
+      playlistId: '947987697',
+      imageUrl: 'https://c.saavncdn.com/editorial/GlobalPop_20260608125844_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'EDM',
+      title: 'EDM & Club',
+      subtitle: 'Electronic & house',
+      queryTitle: 'Best Of EDM - Hindi',
+      playlistId: '804316688',
+      imageUrl: 'https://c.saavncdn.com/editorial/BestOfEDMHindi_20261021052204_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: 'R&B',
+      title: 'R&B Soul',
+      subtitle: 'Late night grooves',
+      queryTitle: 'Best Of R&B - Hindi',
+      playlistId: '1021029897',
+      imageUrl: 'https://c.saavncdn.com/editorial/BestOfR_BHindi_20260921100138_500x500.jpg',
+    ),
+  ];
+
+  static const List<_DiscoveryCardItem> _decades = [
+    _DiscoveryCardItem(
+      code: '2020s',
+      title: '2020s Essential',
+      subtitle: 'Current rotation',
+      queryTitle: 'Chartbusters 2024 - Hindi',
+      playlistId: '1219706044',
+      imageUrl: 'https://c.saavncdn.com/editorial/Chartbusters2024Hindi_20241205112745_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: '2010s',
+      title: '2010s Throwbacks',
+      subtitle: 'Arijit, Pritam, Pop',
+      queryTitle: 'Decade Of 2010s: Dance Dhamaaka - Hindi',
+      playlistId: '618308794',
+      imageUrl: 'https://c.saavncdn.com/editorial/DecadeOf2010s-DanceDhamaakaHindi_20240919091644_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: '2000s',
+      title: '2000s Bollywood',
+      subtitle: 'KK, Sonu, Emraan',
+      queryTitle: 'Hindi 2000s',
+      playlistId: '1167751270',
+      imageUrl: 'https://c.saavncdn.com/editorial/charts_Hindi2000s_156632_20240408061838_500x500.jpg',
+    ),
+    _DiscoveryCardItem(
+      code: '90s',
+      title: '90s Classics',
+      subtitle: 'Kumar Sanu & Udit',
+      queryTitle: 'Best Of 90s - Hindi',
+      playlistId: '3379491',
+      imageUrl: 'https://c.saavncdn.com/editorial/BestOf90sHindi_20251125041813_500x500.jpg',
+    ),
+  ];
 
   /// Trending / Charts / New Releases / Genres / Mood Playlists — shared by the
   /// `ALL` and `MUSIC` filters.
@@ -491,6 +770,111 @@ class _Body extends StatelessWidget {
 
   static Widget sectionHeader(String index, String title, String? subtitle) =>
       SectionHeader(index: index, title: title, subtitle: subtitle);
+}
+
+class _DiscoveryCardItem {
+  const _DiscoveryCardItem({
+    required this.code,
+    required this.title,
+    required this.subtitle,
+    required this.queryTitle,
+    required this.imageUrl,
+    this.playlistId,
+    this.isRadio = false,
+    this.enable8D = false,
+  });
+
+  final String code;
+  final String title;
+  final String subtitle;
+  final String queryTitle;
+  final String imageUrl;
+  final String? playlistId;
+  final bool isRadio;
+  final bool enable8D;
+}
+
+class _HomeDiscoveryCard extends StatelessWidget {
+  const _HomeDiscoveryCard({
+    required this.item,
+    required this.onTap,
+  });
+
+  final _DiscoveryCardItem item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = SwissTokens.of(context);
+
+    return SizedBox(
+      width: 176,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          Haptics.tap();
+          onTap();
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              children: [
+                SwissArtwork(
+                  imageUrl: item.imageUrl,
+                  radius: 16,
+                  size: 176,
+                  placeholderIcon: item.isRadio
+                      ? Icons.radio_outlined
+                      : Icons.album_outlined,
+                ),
+                if (item.isRadio)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: t.surfaceRaised,
+                        shape: BoxShape.circle,
+                        boxShadow: t.raisedShadow,
+                      ),
+                      child: Icon(Icons.play_arrow, size: 16, color: t.accent),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: SwissGrid.sm),
+            Text(
+              item.title,
+              style: SwissType.bodySm.copyWith(
+                color: t.ink,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              item.subtitle,
+              style: TextStyle(
+                fontFamily: 'PlusJakartaSans',
+                color: t.ink.withValues(alpha: 0.70),
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ArtistItem {

@@ -95,7 +95,9 @@ class _PlaylistView extends StatelessWidget {
           child: TrackPrefetch(
             tracks: tracks,
             child: ListView(
-              padding: const EdgeInsets.only(bottom: SwissGrid.xxl),
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+              ),
             children: [
               Padding(
                 padding: const EdgeInsets.all(SwissGrid.gutter),

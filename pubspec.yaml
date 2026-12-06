@@ -1,7 +1,7 @@
 name: musify
 description: Full Spotify-Class Swiss-Minimalist Android Music App with Real-Time 8D Audio.
 publish_to: 'none'
-version: 4.0.0+48
+version: 4.1.0+49
 
 environment:
   sdk: '>=3.6.0 <4.0.0'

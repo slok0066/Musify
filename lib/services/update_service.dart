@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 
 import '../core/build_info.dart';
 
@@ -79,8 +80,13 @@ class AppUpdateInfo {
 
 /// Service that checks for remote updates and renders the update modal.
 class UpdateService {
+  static const MethodChannel _notifChannel =
+      MethodChannel('com.musify.musify/update_notification');
+
   final Dio _dio;
   bool _dismissedThisSession = false;
+  bool _notifiedThisSession = false;
+  VoidCallback? _onNotificationTap;
 
   /// Default endpoint pointing to your GitHub repository's version.json.
   String updateEndpoint =
@@ -131,13 +137,61 @@ class UpdateService {
       }
 
       final info = AppUpdateInfo.fromJson(data);
-      if (info.hasUpdate || force) {
+      if (info.hasUpdate) {
+        unawaited(notifyUpdate(info));
         return info;
       }
+      if (force) return info;
       return null;
     } catch (_) {
       // Offline or endpoint unavailable: silent degradation
       return null;
+    }
+  }
+
+  /// Registers the periodic native update check and listens for notification taps.
+  Future<void> initNotifications({VoidCallback? onNotificationTap}) async {
+    _onNotificationTap = onNotificationTap;
+    _notifChannel.setMethodCallHandler((call) async {
+      if (call.method == 'openUpdate') {
+        _onNotificationTap?.call();
+      }
+    });
+    try {
+      await _notifChannel.invokeMethod<void>('configure', {
+        'version': kAppVersion,
+        'build': kAppBuild,
+        'endpoint': updateEndpoint,
+      });
+    } on MissingPluginException {
+      // Headless / desktop runs skip Android notification wiring.
+    } catch (_) {}
+  }
+
+  /// Posts a minimal Android shade/lockscreen notification once per build.
+  Future<void> notifyUpdate(AppUpdateInfo info, {bool force = false}) async {
+    if (!force && _notifiedThisSession) return;
+    _notifiedThisSession = true;
+    try {
+      await _notifChannel.invokeMethod<void>('show', {
+        'version': info.version,
+        'build': info.buildNumber,
+        'force': force,
+      });
+    } on MissingPluginException {
+      // Ignored off Android.
+    } catch (_) {}
+  }
+
+  /// Returns `true` if the app was launched by tapping an update notification.
+  Future<bool> consumePendingNotificationTap() async {
+    try {
+      return await _notifChannel.invokeMethod<bool>('consumePendingOpen') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 

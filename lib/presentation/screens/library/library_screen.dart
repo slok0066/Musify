@@ -305,11 +305,11 @@ class _LibraryBody extends StatelessWidget {
           ),
         if (state.layout == LibraryLayout.grid)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               SwissGrid.gutter,
               SwissGrid.xs,
               SwissGrid.gutter,
-              SwissGrid.xxl,
+              MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
             ),
             sliver: SliverGrid(
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -337,7 +337,9 @@ class _LibraryBody extends StatelessWidget {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.only(bottom: SwissGrid.xxl),
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+            ),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) => _LibraryRow(entry: otherEntries[index]),

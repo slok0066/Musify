@@ -101,7 +101,9 @@ class _SettingsView extends StatelessWidget {
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.only(bottom: SwissGrid.xxl),
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+                ),
                 children: [
                   const _SectionLabel(index: '01', title: 'STREAMING QUALITY'),
                   _QualityGroup(

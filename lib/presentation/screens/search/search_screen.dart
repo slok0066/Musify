@@ -327,11 +327,11 @@ class _Browser extends StatelessWidget {
     final displayHistory = liveHistory.take(5).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         SwissGrid.gutter,
         4,
         SwissGrid.gutter,
-        SwissGrid.xxl,
+        MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
       ),
       children: [
         // 1. "Made for you" Header
@@ -1056,7 +1056,9 @@ class _ResultListState extends State<_ResultList> {
 
     return ListView(
       controller: widget.controller,
-      padding: const EdgeInsets.only(bottom: SwissGrid.xxl),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+      ),
       children: [
         if (facet == SearchFacet.all && songs.isNotEmpty)
           _TopResult(

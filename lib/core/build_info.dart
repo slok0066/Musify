@@ -8,14 +8,14 @@
 ///
 /// Bump [kAppVersion]/[kAppBuild] whenever the version in `pubspec.yaml` moves,
 /// and refresh [kBuildStamp]/[kBuildTag] whenever a release APK is produced.
-const String kAppVersion = '4.0.0';
-const int kAppBuild = 48;
+const String kAppVersion = '4.1.0';
+const int kAppBuild = 49;
 
 /// Date (local) the release APK was produced.
 const String kBuildStamp = '2026-12-06';
 
 /// What is actually new in this build, in one word.
-const String kBuildTag = 'MEDIA3-EXOPLAYER';
+const String kBuildTag = 'DISCOVERY-RADIO';
 
 const String kBuildLabel =
     'MUSIFY $kAppVersion+$kAppBuild // $kBuildTag · $kBuildStamp';

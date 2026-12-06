@@ -87,6 +87,7 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
               // A transient loss (a call): remember that this pause was not
               // the user's, so the end of the interruption may undo it.
               if (_player.isPlaying.value) _interruptionPaused = true;
+              _focusRequested = false;
               unawaited(_player.pause());
             case AudioInterruptionType.unknown:
               // A permanent loss (another app took focus): Android never
@@ -101,7 +102,10 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
             case AudioInterruptionType.duck:
               _player.unduck();
             case AudioInterruptionType.pause:
-              if (_interruptionPaused) unawaited(_player.resume());
+              if (_interruptionPaused) {
+                unawaited(_ensureAudioFocus());
+                unawaited(_player.resume());
+              }
               _interruptionPaused = false;
             case AudioInterruptionType.unknown:
               break;
@@ -125,7 +129,10 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// for the same focus.
   void _onPlayingChanged() {
     if (_disposed) return;
-    if (!_player.isPlaying.value) return;
+    if (!_player.isPlaying.value) {
+      _focusRequested = false;
+      return;
+    }
     // A deliberate resume ends any pending interruption bookkeeping.
     _interruptionPaused = false;
     unawaited(_ensureAudioFocus());

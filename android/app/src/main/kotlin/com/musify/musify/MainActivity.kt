@@ -1,5 +1,6 @@
 package com.musify.musify
 
+import android.content.Intent
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -26,9 +27,12 @@ import java.util.concurrent.Executors
 class MainActivity : AudioServiceActivity() {
     private val remuxExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var updateChannel: MethodChannel? = null
+    private var pendingOpenUpdate: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        pendingOpenUpdate = intent?.getBooleanExtra(UpdateCheckNotifier.EXTRA_OPEN_UPDATE, false) == true
 
         // Register Musify's custom Media3 AudioProcessor factory before any just_audio player boots.
         AudioPlayer.audioProcessorHook = AudioPlayer.AudioProcessorHook {
@@ -89,6 +93,38 @@ class MainActivity : AudioServiceActivity() {
             }
         })
 
+        updateChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.musify.musify/update_notification",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "configure" -> {
+                        val version = call.argument<String>("version") ?: ""
+                        val build = call.argument<Int>("build") ?: 0
+                        val endpoint = call.argument<String>("endpoint") ?: ""
+                        UpdateCheckNotifier.configure(this, version, build, endpoint)
+                        result.success(null)
+                    }
+                    "show" -> {
+                        val version = call.argument<String>("version") ?: ""
+                        val build = call.argument<Int>("build") ?: 0
+                        val force = call.argument<Boolean>("force") ?: false
+                        if (version.isNotEmpty() && build > 0) {
+                            UpdateCheckNotifier.showIfNew(this, version, build, force)
+                        }
+                        result.success(null)
+                    }
+                    "consumePendingOpen" -> {
+                        val pending = pendingOpenUpdate
+                        pendingOpenUpdate = false
+                        result.success(pending)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.musify.musify/canvas_remux",
@@ -108,6 +144,15 @@ class MainActivity : AudioServiceActivity() {
                 val ok = remuxVideoToMp4(inputPath, outputPath, maxDurationMs.toLong() * 1000L)
                 mainHandler.post { result.success(ok) }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(UpdateCheckNotifier.EXTRA_OPEN_UPDATE, false)) {
+            pendingOpenUpdate = false
+            updateChannel?.invokeMethod("openUpdate", null)
         }
     }
 

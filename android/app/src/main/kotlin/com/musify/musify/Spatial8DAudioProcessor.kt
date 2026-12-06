@@ -92,11 +92,11 @@ object Spatial8DDspState {
 class Spatial8DAudioProcessor : BaseAudioProcessor() {
 
     private data class BiquadCoeffs(
-        val b0: Float,
-        val b1: Float,
-        val b2: Float,
-        val a1: Float,
-        val a2: Float,
+        var b0: Float,
+        var b1: Float,
+        var b2: Float,
+        var a1: Float,
+        var a2: Float,
     )
 
     private var activeFormat: AudioFormat = AudioFormat.NOT_SET
@@ -285,7 +285,7 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
                     if (rearLpfOn) {
                         val frontFactor = ((cosT + 1.0f) * 0.5f).toDouble()
                         val cutoff = 3200.0 + (12800.0 * frontFactor)
-                        lpfCoeffs = computeLowPass(cutoff, sampleRate.toDouble())
+                        updateLowPassInto(cutoff, sampleRate.toDouble(), lpfCoeffs)
                     }
                 }
                 lpfSampleCounter++
@@ -319,9 +319,9 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
                 right = right * (1.0f - wet8D) + procR * wet8D
             }
 
-            // Soft limiter to prevent digital clipping on stacked EQ + Bass Boost.
-            left = softLimit(left)
-            right = softLimit(right)
+            // Soft limiter & NaN guard so one bad sample can never mute the filter chain.
+            left = if (left.isFinite()) softLimit(left) else 0f
+            right = if (right.isFinite()) softLimit(right) else 0f
 
             // 4. Visualizer FFT ring accumulation (only while UI listens).
             if (vizOn) {
@@ -331,7 +331,10 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
                 fftSamplesSinceEmit++
                 if (fftSamplesSinceEmit >= FFT_SIZE) {
                     fftSamplesSinceEmit = 0
-                    computeAndEmitFft()
+                    val nowMs = android.os.SystemClock.uptimeMillis()
+                    if (nowMs - Spatial8DDspState.lastFftEmitMs >= 32L) {
+                        computeAndEmitFft()
+                    }
                 }
             }
 
@@ -346,6 +349,9 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
             }
         }
 
+        if (inBuf.hasRemaining()) {
+            inBuf.position(inBuf.limit())
+        }
         out.flip()
     }
 
@@ -379,6 +385,11 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
 
     private fun applyBiquadL(idx: Int, x: Float, c: BiquadCoeffs): Float {
         val y = c.b0 * x + eqZ1L[idx]
+        if (!y.isFinite()) {
+            eqZ1L[idx] = 0f
+            eqZ2L[idx] = 0f
+            return 0f
+        }
         eqZ1L[idx] = c.b1 * x - c.a1 * y + eqZ2L[idx]
         eqZ2L[idx] = c.b2 * x - c.a2 * y
         return y
@@ -386,6 +397,11 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
 
     private fun applyBiquadR(idx: Int, x: Float, c: BiquadCoeffs): Float {
         val y = c.b0 * x + eqZ1R[idx]
+        if (!y.isFinite()) {
+            eqZ1R[idx] = 0f
+            eqZ2R[idx] = 0f
+            return 0f
+        }
         eqZ1R[idx] = c.b1 * x - c.a1 * y + eqZ2R[idx]
         eqZ2R[idx] = c.b2 * x - c.a2 * y
         return y
@@ -479,6 +495,19 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
         val bassDb = (Spatial8DDspState.bassBoost.coerceIn(0.0f, 4.0f) * 3.5).coerceIn(0.0, 14.0)
         bassCoeffs = computeLowShelf(95.0, sr, slope = 0.75, dbGain = bassDb)
         lpfCoeffs = computeLowPass(16000.0, sr)
+    }
+
+    private fun updateLowPassInto(freq: Double, sr: Double, target: BiquadCoeffs) {
+        val f = freq.coerceIn(200.0, sr * 0.45)
+        val w0 = 2.0 * PI * f / sr
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * 0.7071)
+        val a0 = 1.0 + alpha
+        target.b0 = (((1.0 - cosW0) * 0.5) / a0).toFloat()
+        target.b1 = ((1.0 - cosW0) / a0).toFloat()
+        target.b2 = (((1.0 - cosW0) * 0.5) / a0).toFloat()
+        target.a1 = ((-2.0 * cosW0) / a0).toFloat()
+        target.a2 = ((1.0 - alpha) / a0).toFloat()
     }
 
     private fun computePeakingEq(freq: Double, sr: Double, q: Double, dbGain: Double): BiquadCoeffs {

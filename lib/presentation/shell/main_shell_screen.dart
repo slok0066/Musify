@@ -123,6 +123,7 @@ class _ChassisState extends State<_Chassis> with WidgetsBindingObserver {
     NameOnboardingScreen.getLocalMascotUri();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initUpdateNotifications();
       _checkUpdateSilently();
     });
   }
@@ -141,6 +142,26 @@ class _ChassisState extends State<_Chassis> with WidgetsBindingObserver {
       // user already waved off never nags again until the next cold start.
       _checkUpdateSilently();
     }
+  }
+
+  Future<void> _initUpdateNotifications() async {
+    final updateService = locator<UpdateService>();
+    await updateService.initNotifications(
+      onNotificationTap: () => _openUpdateFromNotification(),
+    );
+    if (await updateService.consumePendingNotificationTap()) {
+      await _openUpdateFromNotification();
+    }
+  }
+
+  Future<void> _openUpdateFromNotification() async {
+    if (!mounted) return;
+    try {
+      final info = await locator<UpdateService>().checkForUpdate(force: true);
+      if (info != null && info.hasUpdate && mounted) {
+        showUpdateDialog(context, info);
+      }
+    } catch (_) {}
   }
 
   Future<void> _checkUpdateSilently() async {

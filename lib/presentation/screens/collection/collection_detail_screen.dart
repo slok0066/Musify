@@ -195,7 +195,9 @@ class _CollectionBody extends StatelessWidget {
         .toList();
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: SwissGrid.xxl),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+      ),
       children: [
         Padding(
           padding: const EdgeInsets.all(SwissGrid.gutter),
@@ -609,7 +611,12 @@ class _DetailSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(SwissGrid.gutter),
+      padding: EdgeInsets.fromLTRB(
+        SwissGrid.gutter,
+        SwissGrid.gutter,
+        SwissGrid.gutter,
+        MediaQuery.paddingOf(context).bottom + SwissGrid.lg,
+      ),
       children: [
         Row(
           children: [

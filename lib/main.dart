@@ -85,7 +85,7 @@ Future<void> _startAudioService(PlaybackService player) async {
       androidNotificationChannelName: 'Musify playback',
       androidNotificationChannelDescription: 'Playback controls for Musify',
       androidNotificationOngoing: false,
-      androidStopForegroundOnPause: true,
+      androidStopForegroundOnPause: false,
       androidNotificationIcon: 'mipmap/ic_launcher',
       androidShowNotificationBadge: false,
     ),
