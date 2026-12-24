@@ -56,7 +56,7 @@ class CanvasClient {
     ..idleTimeout = const Duration(seconds: 15));
 
   static const MethodChannel _remuxChannel =
-      MethodChannel('com.musify.musify/canvas_remux');
+      MethodChannel('com.slok0066.musify/canvas_remux');
   static const String _itunesBase = 'https://itunes.apple.com';
   static const Duration _cacheTtl = Duration(hours: 3);
   static const int _probeSize = 64 * 1024;
@@ -70,19 +70,16 @@ class CanvasClient {
     final key = track.dedupeKey;
     final cached = _cache[key];
     if (cached != null && cached.isValid && _localFileValid(cached.url)) {
-      // ignore: avoid_print
-      print('[CANVAS] Cache hit for $key -> ${cached.url}');
+      debugPrint('[CANVAS] Cache hit for $key -> ${cached.url}');
       return cached.url;
     }
 
-    // ignore: avoid_print
-    print('[CANVAS] Fetching canvas for "${track.title}" by "${track.displayArtist}"');
+    debugPrint('[CANVAS] Fetching canvas for "${track.title}" by "${track.displayArtist}"');
     final url = await _fetchUncached(track);
     if (url != null) {
       _cache[key] = _CachedCanvas(url, DateTime.now().add(_cacheTtl));
     }
-    // ignore: avoid_print
-    print('[CANVAS] Result for "${track.title}": $url');
+    debugPrint('[CANVAS] Result for "${track.title}": $url');
     return url;
   }
 
@@ -198,8 +195,12 @@ class CanvasClient {
       }
 
       final manifest = await _yt.videos.streams
-          .getManifest(videoId, ytClients: [YoutubeApiClient.android])
-          .timeout(const Duration(seconds: 6));
+          .getManifest(
+            videoId,
+            ytClients: [YoutubeApiClient.androidSdkless],
+            requireWatchPage: false,
+          )
+          .timeout(const Duration(seconds: 4));
 
       // 1. Download a 10–15 s H.264 DASH clip and remux natively to standard MP4.
       if (cacheDir != null && (remuxOverride != null || Platform.isAndroid)) {

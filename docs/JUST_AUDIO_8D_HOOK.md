@@ -20,13 +20,13 @@ Dart (PlaybackService)
   │                                              ├─ 10-band Peaking EQ (31 Hz .. 16 kHz, Q=1.0)
   │                                              ├─ Bass Boost Low-Shelf (95 Hz)
   │                                              ├─ 8D Orbit Pan + Haas ITD + Rear LPF (3.2–16 kHz) + Hall Reverb
-  │                                              └─ 256-pt Radix-2 FFT ──▶ EventChannel("com.musify.musify/audio_fft")
+  │                                              └─ 256-pt Radix-2 FFT ──▶ EventChannel("com.slok0066.musify/audio_fft")
   │
-  └── MethodChannel("com.musify.musify/audio_dsp") ──▶ Spatial8DDspState (@Volatile lock-free params)
+  └── MethodChannel("com.slok0066.musify/audio_dsp") ──▶ Spatial8DDspState (@Volatile lock-free params)
 ```
 
 - **Every `AudioPlayer` instance** (including the secondary crossfade player) receives its own `Spatial8DAudioProcessor` instance via `AudioPlayer.audioProcessorHook.createAudioProcessors()`, so per-player biquad/delay/reverb states never collide during crossfades.
-- **All live DSP knobs** live in `Spatial8DDspState` (`@Volatile` fields + atomic EQ coefficient snapshots), updated asynchronously via `MethodChannel("com.musify.musify/audio_dsp")` with zero audio-thread blocking.
+- **All live DSP knobs** live in `Spatial8DDspState` (`@Volatile` fields + atomic EQ coefficient snapshots), updated asynchronously via `MethodChannel("com.slok0066.musify/audio_dsp")` with zero audio-thread blocking.
 - **Zero-copy fast path:** When 8D, EQ, Bass Boost, and the FFT visualizer are all off (and 8D wet envelope has finished its 350 ms fade-out), `queueInput()` performs a direct `ByteBuffer` pass-through.
 
 ---
@@ -35,7 +35,7 @@ Dart (PlaybackService)
 
 All Kotlin DSP logic lives in app code (`android/app/src/main/kotlin/com/musify/musify/`):
 - `Spatial8DAudioProcessor.kt` — `Spatial8DDspState` + `Spatial8DAudioProcessor` (`BaseAudioProcessor`)
-- `MainActivity.kt` — registers `AudioPlayer.audioProcessorHook`, `com.musify.musify/audio_dsp`, and `com.musify.musify/audio_fft`
+- `MainActivity.kt` — registers `AudioPlayer.audioProcessorHook`, `com.slok0066.musify/audio_dsp`, and `com.slok0066.musify/audio_fft`
 - `android/app/build.gradle.kts` — adds `implementation("androidx.media3:media3-common:1.9.2")` and `implementation("androidx.media3:media3-exoplayer:1.9.2")` so Kotlin app code compiles directly against `BaseAudioProcessor` and `AudioPlayer` (`MetadataOutput` supertype)
 
 Inside **`packages/just_audio_android`**, **only one file** is modified:

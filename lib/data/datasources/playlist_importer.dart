@@ -107,40 +107,78 @@ class PlaylistImporter {
     return _readOpenGraph(trimmed);
   }
 
-  /// Matches every entry against JioSaavn, best-effort, reporting progress.
+  /// Matches every entry against JioSaavn concurrently (falling back to YouTube
+  /// only on misses), preserving playlist order while reporting live progress.
   Future<List<Track>> match(
     List<ImportedEntry> entries,
     ValueChanged<ImportProgress> onProgress,
   ) async {
-    final out = <Track>[];
+    final target = entries.take(200).toList();
+    if (target.isEmpty) {
+      onProgress(
+        ImportProgress(matched: 0, total: entries.length, phase: ImportPhase.done),
+      );
+      return const [];
+    }
+
+    final slots = List<Track?>.filled(target.length, null);
     final seen = <String>{};
     var matched = 0;
+    var cursor = 0;
+    const maxConcurrency = 8;
 
-    for (final entry in entries.take(200)) {
-      onProgress(
-        ImportProgress(
-          matched: matched,
-          total: entries.length,
-          current: entry.title,
-        ),
-      );
+    onProgress(
+      ImportProgress(
+        matched: 0,
+        total: target.length,
+        current: target.first.title,
+      ),
+    );
 
-      try {
-        final candidates = await _music.searchSongs(entry.query, page: 1);
-        final best = _bestMatch(entry, candidates);
-        if (best != null && seen.add(best.id)) {
-          out.add(best);
-          matched++;
+    Future<void> worker() async {
+      while (true) {
+        final idx = cursor++;
+        if (idx >= target.length) return;
+        final entry = target[idx];
+        try {
+          final saavnCandidates = await _music.searchSongsForImport(entry.query);
+          var best = _bestMatch(entry, saavnCandidates);
+          if (best == null) {
+            final ytCandidates = await _music.searchSongsForImport(
+              entry.query,
+              youtubeFallback: true,
+            );
+            best = _bestMatch(entry, ytCandidates);
+          }
+          if (best != null && seen.add(best.id)) {
+            slots[idx] = best;
+            matched++;
+          }
+        } catch (e) {
+          debugPrint('Import match failed for "${entry.title}": $e');
+        } finally {
+          onProgress(
+            ImportProgress(
+              matched: matched,
+              total: target.length,
+              current: entry.title,
+            ),
+          );
         }
-      } catch (e) {
-        debugPrint('Import match failed for "${entry.title}": $e');
       }
     }
 
-    onProgress(
-      ImportProgress(matched: matched, total: entries.length, phase: ImportPhase.done),
+    await Future.wait(
+      List<Future<void>>.generate(
+        maxConcurrency.clamp(1, target.length),
+        (_) => worker(),
+      ),
     );
-    return out;
+
+    onProgress(
+      ImportProgress(matched: matched, total: target.length, phase: ImportPhase.done),
+    );
+    return slots.whereType<Track>().toList();
   }
 
 

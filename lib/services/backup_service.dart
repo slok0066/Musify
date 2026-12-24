@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,8 +26,12 @@ class BackupService {
 
   static const int schemaVersion = 1;
   static const String _settingsKey = 'musify.settings.v1';
+  static const MethodChannel _backupChannel =
+      MethodChannel('com.slok0066.musify/backup');
+  static const String backupFolderName = 'Musify';
 
-  /// Writes a backup file and returns its path so the UI can surface it.
+  /// Writes a backup file to both `Download/Musify/` and `Download/` (plus an
+  /// app-private copy under `MusifyBackups/` returned for reliable sharing).
   Future<String?> exportToFile() async {
     try {
       final payload = {
@@ -44,34 +49,69 @@ class BackupService {
       final fileName = 'musify-backup-$stamp.json';
       final jsonString = const JsonEncoder.withIndent('  ').convert(payload);
 
-      Directory? targetDir;
+      final docsDir = await getApplicationDocumentsDirectory();
+      final appBackupDir = Directory(
+        '${docsDir.path}${Platform.pathSeparator}MusifyBackups',
+      );
+      if (!await appBackupDir.exists()) {
+        await appBackupDir.create(recursive: true);
+      }
+      final docsFile = File(
+        '${appBackupDir.path}${Platform.pathSeparator}$fileName',
+      );
+      await docsFile.writeAsString(jsonString, flush: true);
+
+      var savedPublic = false;
       if (Platform.isAndroid) {
-        final downloadDir = Directory('/storage/emulated/0/Download');
-        if (await downloadDir.exists()) {
-          targetDir = downloadDir;
-        } else {
-          final downloadsDirAlt = Directory('/storage/emulated/0/Downloads');
-          if (await downloadsDirAlt.exists()) {
-            targetDir = downloadsDirAlt;
-          }
+        try {
+          savedPublic = await _backupChannel.invokeMethod<bool>(
+                'saveToDownloads',
+                {
+                  'fileName': fileName,
+                  'folderName': backupFolderName,
+                  'content': jsonString,
+                },
+              ) ??
+              false;
+        } catch (e) {
+          debugPrint('MediaStore backup save skipped: $e');
         }
       }
 
-      targetDir ??= await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-      final file = File('${targetDir.path}${Platform.pathSeparator}$fileName');
-      await file.writeAsString(jsonString, flush: true);
-
-      final docsDir = await getApplicationDocumentsDirectory();
-      final docsFile = File('${docsDir.path}${Platform.pathSeparator}$fileName');
-      if (docsFile.path != file.path) {
-        await docsFile.writeAsString(jsonString, flush: true);
+      if (!savedPublic) {
+        final targetRoot = await _fallbackDownloadRoot();
+        if (targetRoot != null) {
+          final folder = Directory(
+            '${targetRoot.path}${Platform.pathSeparator}$backupFolderName',
+          );
+          if (!await folder.exists()) {
+            await folder.create(recursive: true);
+          }
+          await File('${folder.path}${Platform.pathSeparator}$fileName')
+              .writeAsString(jsonString, flush: true);
+          await File('${targetRoot.path}${Platform.pathSeparator}$fileName')
+              .writeAsString(jsonString, flush: true);
+        }
       }
 
-      return file.path;
+      return docsFile.path;
     } catch (e) {
       debugPrint('Backup export failed: $e');
       return null;
     }
+  }
+
+  Future<Directory?> _fallbackDownloadRoot() async {
+    if (Platform.isAndroid) {
+      for (final path in const [
+        '/storage/emulated/0/Download',
+        '/storage/emulated/0/Downloads',
+      ]) {
+        final dir = Directory(path);
+        if (await dir.exists()) return dir;
+      }
+    }
+    return getDownloadsDirectory();
   }
 
   /// Encodes a backup as a string (used when sharing instead of saving).

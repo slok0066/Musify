@@ -3,44 +3,40 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <title>Musify v3.1.0 — Pure Music, Zero Clutter • Official Download</title>
-  <meta name="description" content="Download Musify v3.1.0 APK for Android. Swiss-minimalist music player with Full HD video canvas, real-time 8D audio and curated lossless streaming.">
-  
+  <title>Musify v4.2.0 — Pure Music, Zero Clutter • Official Download</title>
+  <meta name="description" content="Download Musify v4.2.0 APK (ARM64-v8a) for Android. Ad-free Swiss-minimalist music player with Media3 ExoPlayer, real-time Kotlin 8D spatial audio, YouTube & JioSaavn 320 kbps streaming, Spotify-style lyrics, and ringtone trimmer.">
+
   <!-- Open Graph / Social Sharing -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Musify v3.1.0 — Pure Music, Zero Clutter">
-  <meta property="og:description" content="Ad-free, open-source Android music player with Full HD video canvas, real-time 8D spatial audio and Swiss minimalism.">
+  <meta property="og:title" content="Musify v4.2.0 — Pure Music, Zero Clutter">
+  <meta property="og:description" content="Ad-free Android music player with Media3 ExoPlayer, real-time Kotlin 8D spatial audio, 10-band EQ, HD Canvas loops, scrollable lyrics, and ringtone trimmer.">
   <meta property="og:image" content="assets/musify_banner.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Musify v3.1.0 — Pure Music, Zero Clutter">
-  <meta name="twitter:description" content="Ad-free, open-source Android music player with real-time 8D spatial audio.">
+  <meta name="twitter:title" content="Musify v4.2.0 — Pure Music, Zero Clutter">
+  <meta name="twitter:description" content="Ad-free Android music player with real-time 8D spatial audio, YouTube & JioSaavn 320 kbps streaming, and Swiss minimalism.">
   <meta name="twitter:image" content="assets/musify_banner.png">
-  <meta name="theme-color" content="#090a0d">
+  <meta name="theme-color" content="#0A0B0E">
 
   <link rel="icon" type="image/png" href="assets/clean_vector_emblem.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  
+
   <style>
     :root {
-      --bg-base: #090a0d;
-      --bg-surface: #111318;
-      --bg-raised: #171922;
+      --bg-base: #0a0b0e;
+      --bg-surface: #12141a;
+      --bg-raised: #181b22;
       --bg-sunken: #0d0e13;
-      --hairline: rgba(255, 255, 255, 0.08);
-      --hairline-strong: rgba(255, 255, 255, 0.14);
-      --hairline-active: rgba(255, 255, 255, 0.28);
+      --hairline: rgba(255, 255, 255, 0.09);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --hairline-active: rgba(255, 255, 255, 0.30);
       --ink: #ffffff;
-      --ink-muted: #94a3b8;
-      --ink-faint: #64748b;
+      --ink-muted: #9aa3b2;
+      --ink-faint: #677182;
       --accent-pill: #ffffff;
-      --accent-pill-ink: #090a0d;
-      --status-emerald: #10b981;
-      --status-emerald-glow: rgba(16, 185, 129, 0.35);
-      --cyan-accent: #38bdf8;
-      --cyan-glow: rgba(56, 189, 248, 0.35);
-      --sky-glow: rgba(88, 112, 156, 0.2);
+      --accent-pill-ink: #0a0b0e;
+      --accent-warm: #e2b170;
       --ease-tactile: cubic-bezier(0.16, 1, 0.3, 1);
     }
 
@@ -61,24 +57,10 @@
       min-height: 100vh;
     }
 
-    .ambient-glow {
-      position: fixed;
-      top: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      width: min(100vw, 1200px);
-      height: 480px;
-      background: radial-gradient(ellipse at 50% 0%, var(--sky-glow) 0%, rgba(9, 10, 13, 0) 70%);
-      pointer-events: none;
-      z-index: 0;
-    }
-
     .container {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 0 20px;
-      position: relative;
-      z-index: 1;
+      padding: 0 24px;
     }
 
     /* Navigation */
@@ -104,7 +86,7 @@
       border-radius: 10px;
       border: 1px solid var(--hairline-strong);
       display: block;
-      background: #181920;
+      background: var(--bg-raised);
     }
 
     .brand-text {
@@ -130,7 +112,7 @@
     .nav-actions {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
     }
 
     .nav-badge {
@@ -147,26 +129,12 @@
       color: var(--ink-muted);
     }
 
-    .pulse-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--status-emerald);
-      box-shadow: 0 0 8px var(--status-emerald-glow);
-      animation: pulse 2s infinite;
-    }
-
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.3); opacity: 0.7; }
-    }
-
     .nav-link {
       text-decoration: none;
       color: var(--ink-muted);
       font-size: 13px;
       font-weight: 600;
-      transition: color 0.2s ease;
+      transition: color 0.15s ease;
     }
 
     .nav-link:hover {
@@ -175,7 +143,7 @@
 
     /* Hero Section */
     .hero {
-      padding: 44px 0 28px;
+      padding: 52px 0 36px;
       text-align: center;
       display: flex;
       flex-direction: column;
@@ -186,9 +154,9 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 4px 12px;
+      padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-surface);
       border: 1px solid var(--hairline-strong);
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
@@ -196,41 +164,37 @@
       color: var(--ink-muted);
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
 
     .hero-title {
-      font-size: clamp(28px, 6vw, 62px);
+      font-size: clamp(30px, 6vw, 60px);
       font-weight: 800;
       letter-spacing: -0.04em;
-      line-height: 1.1;
-      max-width: 800px;
-      margin-bottom: 14px;
-      background: linear-gradient(180deg, #FFFFFF 40%, rgba(255, 255, 255, 0.7) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      line-height: 1.08;
+      max-width: 780px;
+      margin-bottom: 16px;
+      color: var(--ink);
     }
 
     .hero-subtitle {
-      font-size: clamp(14px, 1.8vw, 18px);
+      font-size: clamp(14px, 1.8vw, 17px);
       font-weight: 400;
       color: var(--ink-muted);
-      max-width: 580px;
-      line-height: 1.55;
-      margin-bottom: 28px;
+      max-width: 600px;
+      line-height: 1.6;
+      margin-bottom: 32px;
     }
 
     /* Featured Banner Showcase Box */
     .banner-showcase-box {
       width: 100%;
       max-width: 1040px;
-      border-radius: 20px;
+      border-radius: 16px;
       overflow: hidden;
       border: 1px solid var(--hairline-strong);
       background: var(--bg-surface);
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.8);
       margin-bottom: 36px;
-      position: relative;
     }
 
     .banner-toolbar {
@@ -238,7 +202,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 10px 16px;
-      background: rgba(17, 19, 24, 0.95);
+      background: var(--bg-surface);
       border-bottom: 1px solid var(--hairline);
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
@@ -250,7 +214,7 @@
     }
 
     .switch-btn {
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-raised);
       border: 1px solid var(--hairline);
       color: var(--ink-muted);
       padding: 4px 10px;
@@ -259,51 +223,36 @@
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       font-weight: 600;
-      transition: all 0.2s ease;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
     }
 
     .switch-btn.active {
-      background: #ffffff;
-      color: #090a0d;
-      border-color: #ffffff;
+      background: var(--ink);
+      color: var(--accent-pill-ink);
+      border-color: var(--ink);
     }
 
     .banner-img-wrap {
       width: 100%;
-      position: relative;
       line-height: 0;
-      background: #090a0d;
+      background: var(--bg-sunken);
     }
 
     .banner-img-wrap img {
       width: 100%;
       height: auto;
       display: block;
-      transition: opacity 0.3s ease;
     }
 
     /* Main CTA Card */
     .cta-card {
       background: var(--bg-surface);
       border: 1px solid var(--hairline-strong);
-      border-radius: 24px;
-      padding: 26px 30px;
+      border-radius: 20px;
+      padding: 24px 28px;
       max-width: 540px;
       width: 100%;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
-      position: relative;
-      overflow: hidden;
       margin-bottom: 28px;
-    }
-
-    .cta-card::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 1px;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
     }
 
     .primary-btn {
@@ -314,27 +263,25 @@
       background: var(--accent-pill);
       color: var(--accent-pill-ink);
       text-decoration: none;
-      padding: 16px 28px;
+      padding: 15px 26px;
       border-radius: 999px;
-      font-size: 15.5px;
+      font-size: 15px;
       font-weight: 700;
       letter-spacing: -0.01em;
-      transition: all 0.2s var(--ease-tactile);
-      box-shadow: 0 6px 25px rgba(255, 255, 255, 0.12);
+      transition: opacity 0.15s ease, transform 0.15s var(--ease-tactile);
       width: 100%;
     }
 
     .primary-btn:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 10px 32px rgba(255, 255, 255, 0.22);
+      opacity: 0.92;
     }
 
     .primary-btn:active {
-      transform: scale(0.98);
+      transform: scale(0.99);
     }
 
     .btn-badge {
-      background: rgba(9, 10, 13, 0.12);
+      background: rgba(10, 11, 14, 0.12);
       padding: 3px 8px;
       border-radius: 999px;
       font-family: 'JetBrains Mono', monospace;
@@ -357,18 +304,17 @@
       gap: 6px;
       padding: 8px 16px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--bg-raised);
       border: 1px solid var(--hairline);
       color: var(--ink-muted);
       font-size: 12.5px;
       font-weight: 600;
       text-decoration: none;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: color 0.15s ease, border-color 0.15s ease;
     }
 
     .secondary-btn:hover {
-      background: rgba(255, 255, 255, 0.08);
       color: var(--ink);
       border-color: var(--hairline-strong);
     }
@@ -396,7 +342,7 @@
       font-weight: 700;
       color: var(--ink-faint);
       letter-spacing: 0.06em;
-      margin-bottom: 3px;
+      margin-bottom: 4px;
       text-transform: uppercase;
     }
 
@@ -408,7 +354,7 @@
 
     /* 8D Binaural Soundstage Interactive Visualizer */
     .spatial-section {
-      padding: 44px 0;
+      padding: 48px 0;
       border-top: 1px solid var(--hairline);
       border-bottom: 1px solid var(--hairline);
       margin: 28px 0;
@@ -418,14 +364,14 @@
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       font-weight: 700;
-      color: var(--cyan-accent);
+      color: var(--accent-warm);
       letter-spacing: 0.12em;
       text-transform: uppercase;
       margin-bottom: 6px;
     }
 
     .section-title {
-      font-size: clamp(24px, 4vw, 36px);
+      font-size: clamp(24px, 4vw, 34px);
       font-weight: 800;
       letter-spacing: -0.03em;
     }
@@ -433,19 +379,18 @@
     .section-desc {
       font-size: 14.5px;
       color: var(--ink-muted);
-      max-width: 520px;
-      margin: 6px auto 0;
-      line-height: 1.5;
+      max-width: 540px;
+      margin: 8px auto 0;
+      line-height: 1.55;
     }
 
     .spatial-card {
       background: var(--bg-surface);
       border: 1px solid var(--hairline-strong);
-      border-radius: 24px;
+      border-radius: 20px;
       padding: 32px;
       max-width: 880px;
       margin: 28px auto 0;
-      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.5);
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 32px;
@@ -475,17 +420,19 @@
     }
 
     .center-listener {
-      width: 48px;
-      height: 48px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      background: #ffffff;
-      color: #090a0d;
+      background: var(--bg-raised);
+      border: 1px solid var(--hairline-strong);
+      color: var(--ink);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 20px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
       z-index: 10;
-      box-shadow: 0 0 25px rgba(255, 255, 255, 0.35);
       user-select: none;
       pointer-events: none;
     }
@@ -509,7 +456,7 @@
 
     .eq-bar {
       flex: 1;
-      background: var(--cyan-accent);
+      background: var(--accent-warm);
       border-radius: 2px;
       transition: height 0.08s ease;
       min-height: 4px;
@@ -524,27 +471,27 @@
 
     .speed-btn {
       flex: 1;
-      padding: 6px 8px;
+      padding: 7px 8px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-raised);
       border: 1px solid var(--hairline);
       color: var(--ink-muted);
       font-family: 'JetBrains Mono', monospace;
       font-size: 11px;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
     }
 
     .speed-btn.active {
-      background: var(--cyan-accent);
-      color: #090a0d;
+      background: var(--ink);
+      color: var(--accent-pill-ink);
       font-weight: 700;
-      border-color: var(--cyan-accent);
+      border-color: var(--ink);
     }
 
     /* REAL FULL SCREEN APP UI SHOWCASE */
     .ui-showcase-section {
-      padding: 44px 0 64px;
+      padding: 48px 0 64px;
     }
 
     .screens-showcase-grid {
@@ -557,30 +504,28 @@
     .screen-card {
       background: var(--bg-surface);
       border: 1px solid var(--hairline-strong);
-      border-radius: 22px;
+      border-radius: 20px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
-      transition: transform 0.3s var(--ease-tactile), border-color 0.3s ease;
-      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.5);
+      transition: border-color 0.2s ease;
     }
 
     .screen-card:hover {
-      transform: translateY(-4px);
       border-color: var(--hairline-active);
     }
 
     .screen-card-header {
       padding: 16px 20px;
       border-bottom: 1px solid var(--hairline);
-      background: rgba(17, 19, 24, 0.95);
+      background: var(--bg-surface);
     }
 
     .screen-tag {
       font-family: 'JetBrains Mono', monospace;
       font-size: 10px;
       font-weight: 700;
-      color: var(--cyan-accent);
+      color: var(--accent-warm);
       letter-spacing: 0.1em;
       text-transform: uppercase;
       margin-bottom: 2px;
@@ -594,7 +539,7 @@
 
     .screen-device-viewport {
       padding: 24px 16px;
-      background: radial-gradient(circle at 50% 20%, #151720 0%, #08090c 100%);
+      background: var(--bg-sunken);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -606,13 +551,8 @@
       width: 100%;
       height: auto;
       display: block;
-      border-radius: 32px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 1px rgba(255, 255, 255, 0.15);
-      transition: transform 0.3s var(--ease-tactile);
-    }
-
-    .screen-card:hover .device-mockup-img {
-      transform: scale(1.02);
+      border-radius: 24px;
+      border: 1px solid var(--hairline);
     }
 
     .mobile-swipe-hint {
@@ -633,8 +573,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      background: rgba(0, 0, 0, 0.8);
-      backdrop-filter: blur(16px);
+      background: rgba(0, 0, 0, 0.82);
       z-index: 999;
       align-items: center;
       justify-content: center;
@@ -648,19 +587,18 @@
     .qr-card {
       background: var(--bg-surface);
       border: 1px solid var(--hairline-strong);
-      border-radius: 24px;
+      border-radius: 20px;
       padding: 32px;
       max-width: 380px;
       width: 100%;
       text-align: center;
       position: relative;
-      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.9);
     }
 
     .qr-close {
       position: absolute;
-      top: 18px;
-      right: 18px;
+      top: 16px;
+      right: 16px;
       background: none;
       border: none;
       color: var(--ink-muted);
@@ -673,7 +611,7 @@
     .qr-image-wrap {
       background: #ffffff;
       padding: 14px;
-      border-radius: 14px;
+      border-radius: 12px;
       display: inline-block;
       margin: 18px 0;
     }
@@ -697,7 +635,7 @@
     footer a {
       color: var(--ink-muted);
       text-decoration: none;
-      transition: color 0.2s ease;
+      transition: color 0.15s ease;
     }
 
     footer a:hover {
@@ -725,7 +663,7 @@
         padding: 32px 0 20px;
       }
       .banner-showcase-box {
-        border-radius: 16px;
+        border-radius: 14px;
         margin-bottom: 24px;
       }
       .banner-toolbar {
@@ -733,7 +671,7 @@
       }
       .cta-card {
         padding: 20px 16px;
-        border-radius: 20px;
+        border-radius: 18px;
       }
       .desktop-only-qr {
         display: none !important;
@@ -769,7 +707,7 @@
       }
     }
 
-    /* Small Phones (iPhone SE, Galaxy A series, <= 480px) */
+    /* Small Phones (<= 480px) */
     @media (max-width: 480px) {
       .hero-title {
         font-size: 29px;
@@ -798,19 +736,17 @@
 </head>
 <body>
 
-  <div class="ambient-glow" id="ambientGlow"></div>
-
   <!-- QR Scan Modal for Desktop Users -->
   <div class="qr-modal" id="qrModal" onclick="closeQrModal(event)">
     <div class="qr-card" onclick="event.stopPropagation()">
       <button class="qr-close" onclick="closeQrModal()">&times;</button>
       <h3 style="font-size: 18px; font-weight: 700; margin-bottom: 4px;">Scan to Download APK</h3>
-      <p style="font-size: 13px; color: var(--ink-muted);">Point your Android camera to download directly to your device.</p>
+      <p style="font-size: 13px; color: var(--ink-muted);">Point your Android camera to download the ARM64-v8a release APK directly.</p>
       <div class="qr-image-wrap">
-        <img src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=https://github.com/slok0066/Musify/releases/download/v3.1.0/app-arm64-v8a-release.apk" alt="Download QR Code">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=https://github.com/slok0066/Musify/releases/download/v4.2.0/app-arm64-v8a-release.apk" alt="Download QR Code">
       </div>
       <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink-faint);">
-        v3.1.0 • 32.2 MB • Android 5.0+
+        v4.2.0 (50) • ARM64-v8a • Android 7.0+
       </div>
     </div>
   </div>
@@ -822,26 +758,25 @@
         <img class="brand-logo" src="assets/clean_vector_emblem.png" alt="Musify Logo">
         <div class="brand-text">
           <span class="brand-name">Musify</span>
-          <span class="brand-tag">v3.1.0</span>
+          <span class="brand-tag">v4.2.0</span>
         </div>
       </a>
       <div class="nav-actions">
         <div class="nav-badge">
-          <span class="pulse-dot"></span>
-          <span>STABLE</span>
+          <span>ARM64-v8a</span>
         </div>
-        <a href="https://github.com/slok0066/Musify" target="_blank" class="nav-link">GitHub</a>
+        <a href="https://github.com/slok0066/Musify" target="_blank" rel="noopener" class="nav-link">GitHub</a>
       </div>
     </nav>
 
     <!-- Hero Section -->
     <section class="hero">
       <div class="hero-eyebrow">
-        <span>Android Release • v3.1.0</span>
+        <span>Android Release • v4.2.0+50</span>
       </div>
       <h1 class="hero-title">Pure Music, Zero Clutter.</h1>
       <p class="hero-subtitle">
-        Ad-free, open-source streaming music player crafted with Swiss minimalism, Full HD video canvas, and real-time 8D spatial audio.
+        Ad-free Android streaming player powered by Media3 ExoPlayer, real-time Kotlin 8D spatial audio, YouTube &amp; JioSaavn 320 kbps playback, scrollable lyrics, HD Canvas loops, and an integrated ringtone trimmer.
       </p>
 
       <!-- Featured Banner Showcase -->
@@ -849,25 +784,25 @@
         <div class="banner-toolbar">
           <span style="color: var(--ink-faint);">OFFICIAL PROMO BANNER</span>
           <div class="banner-switcher">
-            <button class="switch-btn active" onclick="switchBanner('obsidian')">Obsidian Swiss</button>
-            <button class="switch-btn" onclick="switchBanner('vibrant')">Electric Rose</button>
+            <button class="switch-btn active" onclick="switchBanner('obsidian', this)">Obsidian Swiss</button>
+            <button class="switch-btn" onclick="switchBanner('vibrant', this)">Electric Rose</button>
           </div>
         </div>
         <div class="banner-img-wrap">
-          <img id="bannerImg" src="assets/musify_banner.png" alt="Musify v3.1.0 Official Banner">
+          <img id="bannerImg" src="assets/musify_banner.png" alt="Musify Official Banner">
         </div>
       </div>
 
       <!-- Main Action Card -->
       <div class="cta-card">
-        <a href="https://github.com/slok0066/Musify/releases/download/v3.1.0/app-arm64-v8a-release.apk" class="primary-btn">
+        <a href="https://github.com/slok0066/Musify/releases/download/v4.2.0/app-arm64-v8a-release.apk" class="primary-btn">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
           <span>Download Musify APK</span>
-          <span class="btn-badge">v3.1.0</span>
+          <span class="btn-badge">v4.2.0</span>
         </a>
 
         <div class="cta-secondary-row">
@@ -880,7 +815,7 @@
             </svg>
             <span>Scan QR</span>
           </button>
-          <a href="https://github.com/slok0066/Musify/releases/tag/v3.1.0" target="_blank" class="secondary-btn">
+          <a href="https://github.com/slok0066/Musify/releases/tag/v4.2.0" target="_blank" rel="noopener" class="secondary-btn">
             <span>View Release on GitHub ↗</span>
           </a>
         </div>
@@ -890,15 +825,15 @@
       <div class="specs-grid">
         <div class="spec-item">
           <div class="spec-label">VERSION</div>
-          <div class="spec-val">v3.1.0 (47)</div>
+          <div class="spec-val">v4.2.0 (50)</div>
         </div>
         <div class="spec-item">
-          <div class="spec-label">PACKAGE SIZE</div>
-          <div class="spec-val">32.2 MB</div>
+          <div class="spec-label">ARCHITECTURE</div>
+          <div class="spec-val">ARM64-v8a Split</div>
         </div>
         <div class="spec-item">
           <div class="spec-label">PLATFORM</div>
-          <div class="spec-val">Android 5.0+</div>
+          <div class="spec-val">Android 7.0+ (API 24)</div>
         </div>
       </div>
     </section>
@@ -909,14 +844,14 @@
         <div class="section-eyebrow">SPATIAL SOUNDSTAGE</div>
         <h2 class="section-title">Interactive 8D Audio</h2>
         <p class="section-desc">
-          Dynamic soundstage orbital rotation around your ears. Touch or drag the node to adjust panning.
+          Kotlin Media3 DSP orbital rotation around your ears with rear low-pass filtering, Haas ITD, and hall reverb. Drag the node to preview panning.
         </p>
       </div>
 
       <div class="spatial-card">
         <div class="spatial-visual-wrap" id="radarWrap">
           <canvas class="radar-canvas" id="radarCanvas" width="280" height="280"></canvas>
-          <div class="center-listener">🎧</div>
+          <div class="center-listener">8D</div>
         </div>
 
         <div class="spatial-controls-box">
@@ -924,7 +859,7 @@
             <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; color: var(--ink-faint); letter-spacing: 0.08em;">
               ORBITAL ANGLE
             </div>
-            <div style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 800; color: var(--cyan-accent);" id="azimuthNumber">
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 800; color: var(--accent-warm);" id="azimuthNumber">
               142°
             </div>
           </div>
@@ -934,7 +869,7 @@
 
           <div style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink-faint);">
             <span>PAN: <strong id="panReadout" style="color: var(--ink);">L +38% // R -38%</strong></span>
-            <span>DISTANCE: <strong style="color: var(--ink);">1.4m</strong></span>
+            <span>REVERB: <strong style="color: var(--ink);">24%</strong></span>
           </div>
 
           <div style="border-top: 1px solid var(--hairline); padding-top: 14px;">
@@ -955,9 +890,9 @@
     <section class="ui-showcase-section">
       <div style="text-align: center;">
         <div class="section-eyebrow">GENUINE ANDROID APP</div>
-        <h2 class="section-title">Clean & Minimal Interface</h2>
+        <h2 class="section-title">Clean &amp; Minimal Interface</h2>
         <p class="section-desc">
-          Real screenshots captured directly from Musify running on Android.
+          Screenshots captured from Musify running on Android — flat obsidian surfaces, crisp hairlines, and zero clutter.
         </p>
       </div>
 
@@ -966,7 +901,7 @@
         <div class="screen-card">
           <div class="screen-card-header">
             <div class="screen-tag">01 // HOME</div>
-            <div class="screen-title">Mountain Horizon</div>
+            <div class="screen-title">Discovery &amp; Radio</div>
           </div>
           <div class="screen-device-viewport">
             <img src="assets/ui/screen_home.png" alt="Musify Home Screen" class="device-mockup-img" loading="lazy">
@@ -977,7 +912,7 @@
         <div class="screen-card">
           <div class="screen-card-header">
             <div class="screen-tag">02 // NOW PLAYING</div>
-            <div class="screen-title">Spatial 8D Player</div>
+            <div class="screen-title">8D, Lyrics &amp; Ringtone</div>
           </div>
           <div class="screen-device-viewport">
             <img src="assets/ui/screen_player.png" alt="Musify Player Screen" class="device-mockup-img" loading="lazy">
@@ -988,7 +923,7 @@
         <div class="screen-card">
           <div class="screen-card-header">
             <div class="screen-tag">03 // SEARCH</div>
-            <div class="screen-title">Discovery & Library</div>
+            <div class="screen-title">YouTube &amp; JioSaavn</div>
           </div>
           <div class="screen-device-viewport">
             <img src="assets/ui/screen_search.png" alt="Musify Search Screen" class="device-mockup-img" loading="lazy">
@@ -1001,20 +936,20 @@
     <!-- Footer -->
     <footer>
       <p style="margin-bottom: 8px;">
-        <strong>Musify</strong> • Open Source Android Music Player • GPL-3.0
+        <strong>Musify</strong> • Ad-Free Android Music Player • Zero Accounts, Privacy-First
       </p>
       <p>
-        <a href="https://github.com/slok0066/Musify" target="_blank">GitHub Repository</a> • 
-        <a href="https://github.com/slok0066/Musify/releases/tag/v3.1.0" target="_blank">v3.1.0 Release Notes</a>
+        <a href="https://github.com/slok0066/Musify" target="_blank" rel="noopener">GitHub Repository</a> •
+        <a href="https://github.com/slok0066/Musify/releases/tag/v4.2.0" target="_blank" rel="noopener">v4.2.0 Release Notes</a>
       </p>
     </footer>
   </div>
 
   <script>
-    function switchBanner(style) {
+    function switchBanner(style, btn) {
       const img = document.getElementById('bannerImg');
-      document.querySelectorAll('.switch-btn').forEach(btn => btn.classList.remove('active'));
-      event.currentTarget.classList.add('active');
+      document.querySelectorAll('.switch-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
 
       if (style === 'obsidian') {
         img.src = 'assets/musify_banner.png';
@@ -1027,7 +962,7 @@
       document.getElementById('qrModal').classList.add('open');
     }
 
-    function closeQrModal(e) {
+    function closeQrModal() {
       document.getElementById('qrModal').classList.remove('open');
     }
 
@@ -1079,14 +1014,12 @@
 
     canvas.addEventListener('touchstart', (e) => { isDragging = true; handlePointer(e); }, { passive: true });
     window.addEventListener('touchend', () => isDragging = false);
-    canvas.addEventListener('touchmove', (e) => { 
+    canvas.addEventListener('touchmove', (e) => {
       if (isDragging) {
         if (e.cancelable) e.preventDefault();
         handlePointer(e);
       }
     }, { passive: false });
-
-    let pulseRadius = 0;
 
     function renderRadar() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1095,27 +1028,20 @@
         currentAngle = (currentAngle + (0.75 * orbitSpeed)) % 360;
       }
 
-      // Radiating Sound Pulse
-      pulseRadius = (pulseRadius + 1.0) % orbitRadius;
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, pulseRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 * (1 - pulseRadius / orbitRadius)})`;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
       // Dashed orbit circle
       ctx.beginPath();
       ctx.arc(centerX, centerY, orbitRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Secondary range rings
+      // Inner reference ring
       ctx.beginPath();
       ctx.arc(centerX, centerY, orbitRadius * 0.65, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1;
       ctx.stroke();
 
       // Convert Angle to Cartesian Coordinates
@@ -1123,30 +1049,21 @@
       const speakerX = centerX + Math.cos(rad) * orbitRadius;
       const speakerY = centerY + Math.sin(rad) * orbitRadius;
 
-      // Glow behind speaker
-      const grad = ctx.createRadialGradient(speakerX, speakerY, 2, speakerX, speakerY, 20);
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.85)');
-      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(speakerX, speakerY, 20, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Speaker Node Dot
-      ctx.beginPath();
-      ctx.arc(speakerX, speakerY, 8, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.stroke();
-
       // Vector ray connecting listener to speaker
       ctx.beginPath();
       ctx.moveTo(centerX, centerY);
       ctx.lineTo(speakerX, speakerY);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+      ctx.strokeStyle = 'rgba(226, 177, 112, 0.35)';
       ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Speaker Node Dot
+      ctx.beginPath();
+      ctx.arc(speakerX, speakerY, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#e2b170';
       ctx.stroke();
 
       // Angle and pan updates
@@ -1162,7 +1079,7 @@
 
       const time = Date.now() * 0.005;
       eqBars.forEach((bar, i) => {
-        const h = Math.abs(Math.sin(time + i * 0.4) * 32) + 4;
+        const h = Math.abs(Math.sin(time + i * 0.4) * 30) + 4;
         bar.style.height = `${h}px`;
       });
 

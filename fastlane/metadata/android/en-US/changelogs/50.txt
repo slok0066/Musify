@@ -1,0 +1,4 @@
+• Official Release Signing (com.slok0066.musify): Signed with v1/v2/v3 release keystore; export backup in Settings before switching from old debug builds
+• Spotify-Style Lyrics & Ringtone Pill: Compact live Lyrics card below Now Playing + full-screen view, and RINGTONE next to SPATIAL 8D
+• Upgraded 8D Spatial DSP: 0.64 ms Haas ITD, per-ear head-shadowing, rear hall bloom, zero tearing
+• Fixes: Double-skip on track end, 8-way concurrent Spotify import, live JioSaavn artist picker, Download/Musify backups

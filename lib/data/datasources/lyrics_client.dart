@@ -40,8 +40,9 @@ class LyricsClient {
     final artists = _artistCandidates(track);
     final duration = track.duration.inSeconds;
 
-    // 1. Exact match with the primary artist.
+    // 1. Exact match with real artist candidates (skip noisy YouTube label names).
     for (final artist in artists) {
+      if (_looksLikeLabel(artist)) continue;
       final exact = await _get(
         artist: artist,
         title: title,
@@ -49,21 +50,47 @@ class LyricsClient {
       );
       if (exact != null && !exact.isEmpty) {
         if (exact.synced) return exact;
-        // Keep the first plain-text hit as a fallback but keep looking for a
-        // synced sheet.
         _cache['${track.dedupeKey}:plain'] = exact;
       }
     }
 
-    // 2. Exact match without duration (remasters differ by seconds).
+    // 2. Exact match without duration (music videos / remasters differ by seconds).
     for (final artist in artists) {
+      if (_looksLikeLabel(artist)) continue;
       final exact = await _get(artist: artist, title: title);
       if (exact != null && exact.synced) return exact;
     }
 
-    // 3. Free search, scored by title similarity.
-    final searched = await _search('${artists.first} $title');
-    if (searched != null && !searched.isEmpty) return searched;
+    // 3. Free search with artist + clean title (skipping generic label channels).
+    final nonLabelArtists =
+        artists.where((a) => !_looksLikeLabel(a)).toList(growable: false);
+    if (nonLabelArtists.isNotEmpty) {
+      final searched = await _search(
+        '${nonLabelArtists.first} $title',
+        expectedDurationSec: duration > 0 ? duration : null,
+        artistHints: nonLabelArtists,
+      );
+      if (searched != null && searched.synced) return searched;
+      if (searched != null && !searched.isEmpty) {
+        _cache['${track.dedupeKey}:plain'] ??= searched;
+      }
+    }
+
+    // 4. YouTube & remix fallback: search by clean title alone (critical when
+    // YouTube credit was a label like T-Series/Sony or `Artist - Title` flipped)
+    // and also try primary title before `-` / `|`.
+    final titleQueries = <String>{
+      title,
+      _primarySegment(title),
+    }.where((q) => q.trim().length >= 2);
+    for (final q in titleQueries) {
+      final byTitle = await _search(
+        q,
+        expectedDurationSec: duration > 0 ? duration : null,
+        artistHints: artists,
+      );
+      if (byTitle != null && !byTitle.isEmpty) return byTitle;
+    }
 
     return _cache['${track.dedupeKey}:plain'];
   }
@@ -95,7 +122,11 @@ class LyricsClient {
     }
   }
 
-  Future<Lyrics?> _search(String query) async {
+  Future<Lyrics?> _search(
+    String query, {
+    int? expectedDurationSec,
+    List<String> artistHints = const [],
+  }) async {
     try {
       final response = await _dio.get<dynamic>(
         '$_base/search',
@@ -111,14 +142,44 @@ class LyricsClient {
       final decoded = _decode(data);
       if (decoded is! List) return null;
 
-      Lyrics? best;
+      Lyrics? bestSynced;
+      var bestSyncedScore = -1;
+      Lyrics? bestPlain;
+
       for (final entry in decoded.whereType<Map>()) {
-        final candidate = _parseFromMap(entry.cast<String, dynamic>());
+        final map = entry.cast<String, dynamic>();
+        final candidate = _parseFromMap(map);
         if (candidate == null || candidate.isEmpty) continue;
-        if (candidate.synced) return candidate;
-        best ??= candidate;
+        if (candidate.synced) {
+          var score = 0;
+          final candArtist = (map['artistName'] as String? ?? '').toLowerCase();
+          for (final hint in artistHints) {
+            final cleanHint = hint.toLowerCase().trim();
+            if (cleanHint.length >= 2 && candArtist.contains(cleanHint)) {
+              score += 50;
+              break;
+            }
+          }
+          final candDur = (map['duration'] as num?)?.round();
+          if (expectedDurationSec != null &&
+              expectedDurationSec > 0 &&
+              candDur != null &&
+              candDur > 0) {
+            final diff = (candDur - expectedDurationSec).abs();
+            if (diff <= 6) {
+              score += 40;
+            } else if (diff <= 25) {
+              score += 20;
+            }
+          }
+          if (score > bestSyncedScore) {
+            bestSyncedScore = score;
+            bestSynced = candidate;
+          }
+        }
+        bestPlain ??= candidate;
       }
-      return best;
+      return bestSynced ?? bestPlain;
     } catch (e) {
       debugPrint('LRCLIB /search failed: $e');
       return null;
@@ -151,20 +212,52 @@ class LyricsClient {
     return lyrics.isEmpty ? null : lyrics;
   }
 
-  /// Title cleanup: strip the `(From "Film")` / `- Remastered 2011` noise that
-  /// the catalogue keeps but lyric databases usually do not.
+  /// Title cleanup: strip YouTube & catalogue suffix noise (`(From "Film")`,
+  /// `(Official Video)`, `(Lyrical)`, hashtags, `- Remastered`, `| ...`).
   static String _clean(String raw) {
     var s = Fmt.cleanTitle(raw);
-    s = s.replaceAll(RegExp(r'\s*[\(\[](?:from|feat|ft|with|official|lyric|audio|video|remaster)[^\)\]]*[\)\]]', caseSensitive: false), '');
-    s = s.replaceAll(RegExp(r'\s*-\s*(?:remaster(?:ed)?|from|feat\.?|ft\.?).*$', caseSensitive: false), '');
-    return s.trim();
+    s = s.replaceAll(RegExp(r'#\S+'), ' ');
+    s = s.replaceAll(
+      RegExp(
+        r'\s*[\(\[](?:[^\)\]]*\b(?:from|feat|ft|with|official|lyrics?|lyrical|audio|video|full\s*(?:song|video)|remaster(?:ed)?|hd|4k|8k|slowed|reverb)\b[^\)\]]*)[\)\]]',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(
+      RegExp(
+        r'\s*-\s*(?:remaster(?:ed)?|from|feat\.?|ft\.?|official.*|lyrical.*|full\s*video.*).*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    if (s.contains('|')) {
+      s = s.split('|').first;
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String _primarySegment(String raw) {
+    final parts = raw.split(RegExp(r'\s+[-–—|]\s+'));
+    return parts.first.trim();
+  }
+
+  static bool _looksLikeLabel(String artist) {
+    final q = artist.toLowerCase().trim();
+    if (q.isEmpty || q == 'unknown') return true;
+    return RegExp(
+      r'\b(t-series|sony music|zee music|tips official|saregama|yrf|speed records|eros now|universal music|warner music|vevo|topic|records|entertainment|official)\b',
+    ).hasMatch(q);
   }
 
   /// Every plausible artist credit, most specific first.
   static List<String> _artistCandidates(Track track) {
-    final raw = track.displayArtist;
+    final raw = track.displayArtist
+        .replaceAll(RegExp(r'\s*-\s*Topic$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'VEVO$', caseSensitive: false), '')
+        .trim();
     final parts = raw
-        .split(RegExp(r'[,&]|\bfeat\.?\b|\bft\.?\b|\bwith\b', caseSensitive: false))
+        .split(RegExp(r'[,&|]|\bfeat\.?\b|\bft\.?\b|\bwith\b', caseSensitive: false))
         .map((p) => Fmt.cleanTitle(p))
         .where((p) => p.isNotEmpty && p.toLowerCase() != 'unknown')
         .toList();

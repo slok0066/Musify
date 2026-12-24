@@ -1,4 +1,4 @@
-package com.musify.musify
+package com.slok0066.musify
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -210,6 +210,7 @@ class UpdateCheckJobService : JobService() {
     private val executor = Executors.newSingleThreadExecutor()
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        if (executor.isShutdown) return false
         executor.execute {
             try {
                 UpdateCheckNotifier.checkEndpointInBackground(applicationContext)
@@ -223,5 +224,10 @@ class UpdateCheckJobService : JobService() {
     override fun onStopJob(params: JobParameters?): Boolean {
         executor.shutdownNow()
         return true
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
     }
 }

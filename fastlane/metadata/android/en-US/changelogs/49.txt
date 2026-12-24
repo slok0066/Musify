@@ -1,0 +1,4 @@
+• Background Audio Hardening: Eliminates silent playback after audio-focus transitions with unified AudioSession ownership and NaN-safe Kotlin 8D DSP
+• Home Discovery Rails: Added Browse Categories, Radio Stations, Genres & Vibes, and By Decade with editorial artwork
+• Minimal Update Alerts: Background JobScheduler checks with clean Android lockscreen & shade alerts
+• Bottom Dock Scroll Fix: Added dynamic dock clearance across playlists, albums, library, search, and settings

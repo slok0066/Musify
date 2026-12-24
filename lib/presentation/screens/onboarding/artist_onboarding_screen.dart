@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/swiss_tokens.dart';
 import '../../../core/theme/tactile_decorations.dart';
+import '../../../data/models/collection.dart';
+import '../../../data/repositories/music_repository.dart';
+import '../../../services/service_locator.dart';
 import '../../widgets/swiss_artwork.dart';
 
 /// Representation of an artist displayed during onboarding.
@@ -198,8 +203,15 @@ class ArtistOnboardingScreen extends StatefulWidget {
 class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
   final Set<String> _selected = <String>{};
   final TextEditingController _searchCtrl = TextEditingController();
+  final Map<String, List<OnboardingArtist>> _categoryCache = {};
+  final Set<String> _loadedCategories = {};
+
   String _selectedCategory = 'All';
   String _searchQuery = '';
+  List<OnboardingArtist> _remoteSearchResults = const [];
+  bool _loadingRemote = false;
+  Timer? _searchDebounce;
+  int _searchToken = 0;
 
   static const List<String> _categories = [
     'All',
@@ -210,12 +222,155 @@ class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
     'South',
   ];
 
+  static const Map<String, List<String>> _categorySeeds = {
+    'Hindi': ['bollywood', 'hindi singer', 'indie hindi'],
+    'Punjabi': ['punjabi', 'punjabi singer'],
+    'English': ['pop', 'english singer', 'rock band'],
+    'Hip-Hop': ['indian hip hop', 'rapper', 'hip hop'],
+    'South': ['tamil', 'telugu', 'malayalam', 'kannada'],
+    'All': ['arijit', 'bollywood', 'punjabi', 'pop', 'hip hop', 'tamil', 'telugu'],
+  };
+
   static const int _minRequired = 3;
 
   @override
+  void initState() {
+    super.initState();
+    _loadCategoryFromSaavn('All');
+  }
+
+  @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadCategoryFromSaavn(String category) async {
+    if (_loadedCategories.contains(category)) return;
+    if (!locator.isRegistered<MusicRepository>()) return;
+    _loadedCategories.add(category);
+
+    final seeds = _categorySeeds[category] ?? [category.toLowerCase()];
+    if (mounted) setState(() => _loadingRemote = true);
+    try {
+      final repo = locator<MusicRepository>();
+      final batches = await Future.wait(
+        seeds.map(
+          (seed) => repo
+              .searchArtists(seed, limit: 25)
+              .catchError((_) => const <Collection>[]),
+        ),
+      );
+      final seen = <String>{};
+      final merged = <OnboardingArtist>[];
+      for (final batch in batches) {
+        for (final item in batch) {
+          final name = item.title.trim();
+          if (name.isEmpty) continue;
+          final key = name.toLowerCase();
+          if (key == 'various artists' || !seen.add(key)) continue;
+          merged.add(
+            OnboardingArtist(
+              name: name,
+              category: category,
+              imageUrl: item.imageUrl,
+            ),
+          );
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _categoryCache[category] = merged;
+      });
+    } finally {
+      if (mounted && _searchQuery.isEmpty) {
+        setState(() => _loadingRemote = false);
+      }
+    }
+  }
+
+  void _onSearchChanged(String raw) {
+    final query = raw.trim();
+    setState(() => _searchQuery = query);
+    _searchDebounce?.cancel();
+
+    if (query.isEmpty) {
+      _searchToken++;
+      setState(() {
+        _remoteSearchResults = const [];
+        _loadingRemote = false;
+      });
+      return;
+    }
+
+    if (!locator.isRegistered<MusicRepository>()) return;
+    final token = ++_searchToken;
+    setState(() => _loadingRemote = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () async {
+      try {
+        final results = await locator<MusicRepository>().searchArtists(
+          query,
+          limit: 30,
+        );
+        if (!mounted || token != _searchToken) return;
+        final seen = <String>{};
+        final mapped = <OnboardingArtist>[];
+        for (final item in results) {
+          final name = item.title.trim();
+          if (name.isEmpty) continue;
+          final key = name.toLowerCase();
+          if (key == 'various artists' || !seen.add(key)) continue;
+          mapped.add(
+            OnboardingArtist(
+              name: name,
+              category: 'All',
+              imageUrl: item.imageUrl,
+            ),
+          );
+        }
+        setState(() {
+          _remoteSearchResults = mapped;
+          _loadingRemote = false;
+        });
+      } catch (_) {
+        if (!mounted || token != _searchToken) return;
+        setState(() => _loadingRemote = false);
+      }
+    });
+  }
+
+  List<OnboardingArtist> _buildVisibleArtists() {
+    final seen = <String>{};
+    final out = <OnboardingArtist>[];
+
+    void addAll(Iterable<OnboardingArtist> list) {
+      for (final item in list) {
+        final key = item.name.trim().toLowerCase();
+        if (key.isEmpty || !seen.add(key)) continue;
+        out.add(item);
+      }
+    }
+
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      addAll(
+        ArtistOnboardingScreen.catalog.where(
+          (item) => item.name.toLowerCase().contains(q),
+        ),
+      );
+      addAll(_remoteSearchResults);
+      return out;
+    }
+
+    addAll(
+      ArtistOnboardingScreen.catalog.where(
+        (item) =>
+            _selectedCategory == 'All' || item.category == _selectedCategory,
+      ),
+    );
+    addAll(_categoryCache[_selectedCategory] ?? const []);
+    return out;
   }
 
   void _toggleArtist(String name) {
@@ -247,12 +402,7 @@ class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
     final topPadding = MediaQuery.paddingOf(context).top;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
-    final filtered = ArtistOnboardingScreen.catalog.where((item) {
-      final matchesCategory = _selectedCategory == 'All' || item.category == _selectedCategory;
-      final matchesQuery = _searchQuery.isEmpty ||
-          item.name.toLowerCase().contains(_searchQuery.toLowerCase());
-      return matchesCategory && matchesQuery;
-    }).toList();
+    final filtered = _buildVisibleArtists();
 
     final count = _selected.length;
     final canContinue = count >= _minRequired;
@@ -381,14 +531,14 @@ class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
                                   border: InputBorder.none,
                                   isDense: true,
                                 ),
-                                onChanged: (q) => setState(() => _searchQuery = q.trim()),
+                                onChanged: _onSearchChanged,
                               ),
                             ),
                             if (_searchQuery.isNotEmpty)
                               GestureDetector(
                                 onTap: () {
                                   _searchCtrl.clear();
-                                  setState(() => _searchQuery = '');
+                                  _onSearchChanged('');
                                 },
                                 child: Icon(Icons.close_rounded, size: 16, color: t.inkMuted),
                               ),
@@ -410,6 +560,7 @@ class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
                                 onTap: () {
                                   Haptics.tap();
                                   setState(() => _selectedCategory = cat);
+                                  _loadCategoryFromSaavn(cat);
                                 },
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 180),
@@ -437,13 +588,25 @@ class _ArtistOnboardingScreenState extends State<ArtistOnboardingScreen> {
                           }).toList(),
                         ),
                       ),
+                      if (_loadingRemote)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(
+                              minHeight: 2,
+                              color: t.accent,
+                              backgroundColor: t.surfaceSunken,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
               ),
 
               // Artist Grid
-              if (filtered.isEmpty)
+              if (filtered.isEmpty && !_loadingRemote)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 40),

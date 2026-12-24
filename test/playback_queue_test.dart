@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart' as ja show PlayerState, ProcessingState;
 import 'package:musify/data/models/track.dart';
 import 'package:musify/data/repositories/library_repository.dart';
 import 'package:musify/data/sources/local_store.dart';
@@ -134,7 +135,7 @@ void main() {
     test('forwards 8D, EQ, Bass Boost, and Visualizer calls over MethodChannel',
         () async {
       final calls = <MethodCall>[];
-      const channel = MethodChannel('com.musify.musify/audio_dsp');
+      const channel = MethodChannel('com.slok0066.musify/audio_dsp');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
@@ -171,8 +172,8 @@ void main() {
     });
 
     test('forwards native FFT frames from EventChannel to fftStream', () async {
-      const fftChannel = MethodChannel('com.musify.musify/audio_fft');
-      const dspChannel = MethodChannel('com.musify.musify/audio_dsp');
+      const fftChannel = MethodChannel('com.slok0066.musify/audio_fft');
+      const dspChannel = MethodChannel('com.slok0066.musify/audio_dsp');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(dspChannel, (_) async => null);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -194,7 +195,7 @@ void main() {
       );
       await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .handlePlatformMessage(
-        'com.musify.musify/audio_fft',
+        'com.slok0066.musify/audio_fft',
         encoded,
         (_) {},
       );
@@ -203,6 +204,32 @@ void main() {
       expect(frames, hasLength(1));
       expect(frames.single, hasLength(3));
       expect(frames.single[0], closeTo(-20.0, 0.01));
+    });
+
+    test('completed followed by stop() completed event advances only one track', () async {
+      await cubit.playTrack(
+        testTracks[0],
+        context: testTracks,
+        source: 'PLAYLIST // TEST',
+      );
+      expect(player.queueIndex.value, 0);
+
+      // Song 0 becomes ready, then reaches end.
+      player.onPlayerStateForTest(ja.PlayerState(true, ja.ProcessingState.ready));
+      player.onPlayerStateForTest(ja.PlayerState(true, ja.ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(player.queueIndex.value, 1);
+
+      // Simulate just_audio stop() emitting (playing: false, processingState: completed).
+      player.onPlayerStateForTest(ja.PlayerState(false, ja.ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(player.queueIndex.value, 1);
+
+      // Song 1 becomes ready, then finishes naturally -> moves to Song 2.
+      player.onPlayerStateForTest(ja.PlayerState(true, ja.ProcessingState.ready));
+      player.onPlayerStateForTest(ja.PlayerState(true, ja.ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(player.queueIndex.value, 2);
     });
   });
 }

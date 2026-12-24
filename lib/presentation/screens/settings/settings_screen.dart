@@ -714,61 +714,65 @@ class _SettingsView extends StatelessWidget {
     await cubit.importBackup(result);
   }
 
-  void _editUserName(
+  Future<void> _editUserName(
     BuildContext context,
     SettingsCubit cubit,
     String currentName,
-  ) {
+  ) async {
     final controller = TextEditingController(text: currentName);
     final t = SwissTokens.of(context);
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: t.surfaceRaised,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: t.hairline, width: 1),
-        ),
-        title: Text(
-          'Display Name',
-          style: SwissType.displaySm.copyWith(color: t.ink, fontSize: 18),
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          style: TextStyle(color: t.ink, fontWeight: FontWeight.w600),
-          decoration: InputDecoration(
-            hintText: 'Enter your name',
-            hintStyle: TextStyle(color: t.inkFaint),
-            enabledBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: t.hairline),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: t.surfaceRaised,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: t.hairline, width: 1),
+          ),
+          title: Text(
+            'Display Name',
+            style: SwissType.displaySm.copyWith(color: t.ink, fontSize: 18),
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            style: TextStyle(color: t.ink, fontWeight: FontWeight.w600),
+            decoration: InputDecoration(
+              hintText: 'Enter your name',
+              hintStyle: TextStyle(color: t.inkFaint),
+              enabledBorder: UnderlineInputBorder(
+                borderSide: BorderSide(color: t.hairline),
+              ),
+              focusedBorder: UnderlineInputBorder(
+                borderSide: BorderSide(color: t.accent),
+              ),
             ),
-            focusedBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: t.accent),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('CANCEL', style: TextStyle(color: t.inkMuted)),
             ),
-          ),
+            TextButton(
+              onPressed: () {
+                final name = controller.text.trim();
+                if (name.isNotEmpty) {
+                  cubit.setUserName(name);
+                }
+                Navigator.of(ctx).pop();
+              },
+              child: Text('SAVE',
+                  style: TextStyle(
+                      color: t.accent, fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('CANCEL', style: TextStyle(color: t.inkMuted)),
-          ),
-          TextButton(
-            onPressed: () {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) {
-                cubit.setUserName(name);
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: Text('SAVE',
-                style: TextStyle(
-                    color: t.accent, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 }
 

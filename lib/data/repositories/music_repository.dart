@@ -272,6 +272,7 @@ class MusicRepository {
             contentType: candidate.container == YtContainer.webm
                 ? 'audio/webm'
                 : 'audio/mp4',
+            totalBytes: candidate.contentLength,
           );
         }
       }
@@ -342,6 +343,9 @@ class MusicRepository {
     return resolvePlayable(fallback, onProgress: onProgress);
   }
 
+  /// Drops any cached stream candidate so the next resolution fetches fresh URLs.
+  void invalidateTrack(Track track) => _youtube.invalidateCandidate(track);
+
   /// The renditions worth trying, best first.
   ///
   /// A track the catalogue already flagged as `has320: false` skips the 320
@@ -353,6 +357,87 @@ class MusicRepository {
     final out = wanted.where((kbps) => has320 || kbps < 320).toList()
       ..sort((a, b) => b.compareTo(a));
     return out.isEmpty ? const [96] : out;
+  }
+
+  /// Resolves a fast local `.m4a` file path suitable for native ringtone trimming.
+  ///
+  /// Checks already-downloaded/cached files first (`0 ms`), invokes
+  /// [onPreviewUrlReady] as soon as a streamable URL is known (so audio preview
+  /// starts before the background transfer finishes), and ensures the file over
+  /// 4-lane parallel HTTP ranges when not yet cached.
+  Future<String?> resolveRingtoneAudio(
+    Track track, {
+    ValueChanged<String>? onPreviewUrlReady,
+    ValueChanged<double?>? onProgress,
+  }) async {
+    final downloaded = _existingPath(track.localPath) ?? completedPathFor(track);
+    if (downloaded != null) {
+      onPreviewUrlReady?.call(downloaded);
+      return downloaded;
+    }
+
+    if (track.isYouTube) {
+      final staged = await _youtube.stagedPath(track);
+      if (staged != null && !staged.toLowerCase().endsWith('.webm')) {
+        onPreviewUrlReady?.call(staged);
+        return staged;
+      }
+      if (!_network.isOnline.value) return null;
+
+      final ytPath = await _youtube.stage(track, onProgress: onProgress);
+      if (ytPath != null && !ytPath.toLowerCase().endsWith('.webm')) {
+        onPreviewUrlReady?.call(ytPath);
+        return ytPath;
+      }
+
+      // Fall back to a studio-mastered Saavn match when YouTube only provides WebM/Opus.
+      final saavnMatch = await _saavnMatchFor(track);
+      if (saavnMatch != null) {
+        final matchPath = await _resolveSaavnRingtone(
+          saavnMatch,
+          onPreviewUrlReady: onPreviewUrlReady,
+          onProgress: onProgress,
+        );
+        if (matchPath != null) return matchPath;
+      }
+      return null;
+    }
+
+    if (!_network.isOnline.value) return null;
+    return _resolveSaavnRingtone(
+      track,
+      onPreviewUrlReady: onPreviewUrlReady,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<String?> _resolveSaavnRingtone(
+    Track track, {
+    ValueChanged<String>? onPreviewUrlReady,
+    ValueChanged<double?>? onProgress,
+  }) async {
+    // Prefer 160 kbps -> 96 -> 320 so uncached ringtone prep transfers roughly
+    // half the bytes of 320 kbps while staying crisp on phone speakers.
+    for (final kbps in const [160, 96, 320]) {
+      if (kbps == 320 && !track.has320) continue;
+      final existing = completedPathFor(track, kbps: kbps);
+      if (existing != null) {
+        onPreviewUrlReady?.call(existing);
+        return existing;
+      }
+      final url = await _saavn.resolveStreamUrl(track.id, preferredKbps: kbps);
+      if (url == null || url.isEmpty) continue;
+      onPreviewUrlReady?.call(url);
+
+      final fileName = MediaCache.downloadFileName(songId: track.id, kbps: kbps);
+      final staged = await _cache.ensure(
+        url: url,
+        fileName: fileName,
+        onProgress: (p) => onProgress?.call(p.fraction),
+      );
+      if (staged != null) return staged;
+    }
+    return null;
   }
 
   /// Path of a complete local copy of [track] — a download or a cache entry —
@@ -907,6 +992,32 @@ class MusicRepository {
     if (saavnSongs.isEmpty) return ytSongs;
 
     return Track.mixAndDedupe(saavnSongs, ytSongs, limit: 40);
+  }
+
+  /// Searches JioSaavn artists directly (used by onboarding picker & discovery).
+  Future<List<Collection>> searchArtists(String query, {int limit = 30}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    return _saavn.searchArtists(trimmed, limit: limit);
+  }
+
+  /// Fast lookup for playlist imports: hits JioSaavn (`limit: 8`) without
+  /// waiting on YouTube. Pass [youtubeFallback] to check YouTube only when
+  /// JioSaavn did not yield an acceptable match.
+  Future<List<Track>> searchSongsForImport(
+    String query, {
+    bool youtubeFallback = false,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    if (youtubeFallback) {
+      if (!_ytFirst) return const [];
+      return _youtube.search(trimmed, page: 1).timeout(
+            const Duration(seconds: 3),
+            onTimeout: () => const <Track>[],
+          );
+    }
+    return _saavn.searchSongs(trimmed, page: 1, limit: 8);
   }
 
   /// Voice-free convenience: songs matching a mood keyword for Home's quick

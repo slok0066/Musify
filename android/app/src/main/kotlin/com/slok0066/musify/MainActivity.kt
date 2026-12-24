@@ -1,13 +1,16 @@
-package com.musify.musify
+package com.slok0066.musify
 
+import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.just_audio.AudioPlayer
 import io.flutter.embedding.engine.FlutterEngine
@@ -28,6 +31,8 @@ class MainActivity : AudioServiceActivity() {
     private val remuxExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var updateChannel: MethodChannel? = null
+    private var ringtoneHandler: RingtoneHandler? = null
+    private var ytPoTokenProvider: YouTubePoTokenProvider? = null
     private var pendingOpenUpdate: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -41,7 +46,7 @@ class MainActivity : AudioServiceActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.musify.musify/audio_dsp",
+            "com.slok0066.musify/audio_dsp",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "set8DEnabled" -> {
@@ -81,7 +86,7 @@ class MainActivity : AudioServiceActivity() {
 
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.musify.musify/audio_fft",
+            "com.slok0066.musify/audio_fft",
         ).setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 Spatial8DDspState.fftSink = events
@@ -95,7 +100,7 @@ class MainActivity : AudioServiceActivity() {
 
         updateChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.musify.musify/update_notification",
+            "com.slok0066.musify/update_notification",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -127,7 +132,7 @@ class MainActivity : AudioServiceActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "com.musify.musify/canvas_remux",
+            "com.slok0066.musify/canvas_remux",
         ).setMethodCallHandler { call, result ->
             if (call.method != "remuxToMp4") {
                 result.notImplemented()
@@ -136,13 +141,93 @@ class MainActivity : AudioServiceActivity() {
             val inputPath = call.argument<String>("inputPath")
             val outputPath = call.argument<String>("outputPath")
             val maxDurationMs = call.argument<Int>("maxDurationMs") ?: 16000
-            if (inputPath.isNullOrEmpty() || outputPath.isNullOrEmpty()) {
+            if (inputPath.isNullOrEmpty() || outputPath.isNullOrEmpty() || remuxExecutor.isShutdown) {
                 result.success(false)
                 return@setMethodCallHandler
             }
             remuxExecutor.execute {
                 val ok = remuxVideoToMp4(inputPath, outputPath, maxDurationMs.toLong() * 1000L)
-                mainHandler.post { result.success(ok) }
+                if (!isDestroyed) {
+                    mainHandler.post { result.success(ok) }
+                }
+            }
+        }
+
+        val ringtoneChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.slok0066.musify/ringtone",
+        )
+        val handler = RingtoneHandler(this).also { ringtoneHandler = it }
+        ringtoneChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canWriteSettings" -> result.success(handler.canWriteSettings())
+                "openWriteSettings" -> {
+                    handler.openWriteSettings()
+                    result.success(null)
+                }
+                "probeDurationMs" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    if (path.isEmpty()) {
+                        result.success(0L)
+                    } else {
+                        handler.probeDurationMs(path) { durationMs -> result.success(durationMs) }
+                    }
+                }
+                "trimAndSetRingtone" -> {
+                    val inputPath = call.argument<String>("inputPath") ?: ""
+                    val startMs = (call.argument<Number>("startMs") ?: 0).toLong()
+                    val durationMs = (call.argument<Number>("durationMs") ?: 20000).toLong()
+                    val title = call.argument<String>("title") ?: "Musify Ringtone"
+                    val artist = call.argument<String>("artist") ?: "Musify"
+                    if (inputPath.isEmpty()) {
+                        result.success(mapOf("ok" to false, "error" to "Missing audio file"))
+                    } else {
+                        handler.trimAndSetRingtone(inputPath, startMs, durationMs, title, artist) { res ->
+                            result.success(res)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.slok0066.musify/backup",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "saveToDownloads" -> {
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    val folderName = call.argument<String>("folderName") ?: "Musify"
+                    val content = call.argument<String>("content") ?: ""
+                    if (fileName.isEmpty() || content.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(saveBackupToDownloads(fileName, folderName, content))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val potProvider = YouTubePoTokenProvider(this).also { ytPoTokenProvider = it }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.slok0066.musify/youtube_pot",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "warmUp" -> {
+                    potProvider.warmUp()
+                    result.success(null)
+                }
+                "getTokens" -> {
+                    val videoId = call.argument<String>("videoId") ?: ""
+                    val forceRefresh = call.argument<Boolean>("forceRefresh") ?: false
+                    potProvider.getTokens(videoId, forceRefresh) { bundle ->
+                        result.success(bundle?.toMap())
+                    }
+                }
+                else -> result.notImplemented()
             }
         }
     }
@@ -156,7 +241,69 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun saveBackupToDownloads(
+        fileName: String,
+        folderName: String,
+        content: String,
+    ): Boolean {
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        val targets = listOf(
+            "${Environment.DIRECTORY_DOWNLOADS}/$folderName",
+            Environment.DIRECTORY_DOWNLOADS,
+        )
+        var savedAny = false
+        for (relDir in targets) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, relDir)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values,
+                    ) ?: continue
+                    try {
+                        val stream = contentResolver.openOutputStream(uri)
+                        if (stream == null) {
+                            contentResolver.delete(uri, null, null)
+                            continue
+                        }
+                        stream.use { it.write(bytes) }
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        contentResolver.update(uri, values, null, null)
+                        savedAny = true
+                    } catch (_: Throwable) {
+                        try { contentResolver.delete(uri, null, null) } catch (_: Throwable) {}
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val downloads = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS,
+                    )
+                    val dir = if (relDir == Environment.DIRECTORY_DOWNLOADS) {
+                        downloads
+                    } else {
+                        File(downloads, folderName)
+                    }
+                    if (!dir.exists()) dir.mkdirs()
+                    File(dir, fileName).writeBytes(bytes)
+                    savedAny = true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return savedAny
+    }
+
     override fun onDestroy() {
+        ytPoTokenProvider?.release()
+        ytPoTokenProvider = null
+        ringtoneHandler?.release()
+        ringtoneHandler = null
         remuxExecutor.shutdownNow()
         super.onDestroy()
     }

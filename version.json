@@ -1,8 +1,8 @@
 {
-  "version": "4.1.0",
-  "build": 49,
-  "release_notes": "• Background Audio Hardening: Eliminates silent playback after audio-focus transitions with unified AudioSession ownership and NaN-safe Kotlin 8D DSP\n• Home Discovery Rails: Added Browse Categories, Radio Stations, Genres & Vibes, and By Decade with JioSaavn editorial artwork and curated radio playlists\n• Minimal Update Alerts: Background JobScheduler checks with clean Android lockscreen & notification shade update alerts\n• Bottom Dock Scroll Fix: Added dynamic dock clearance across playlists, albums, library, search, and settings so the last songs are never hidden",
-  "download_url": "https://github.com/slok0066/Musify/releases/download/v4.1.0/app-arm64-v8a-release.apk",
-  "apk_url": "https://github.com/slok0066/Musify/releases/download/v4.1.0/app-arm64-v8a-release.apk",
+  "version": "4.2.0",
+  "build": 50,
+  "release_notes": "• Official Release Signing (com.slok0066.musify): Export your JSON backup from Settings first, then install v4.2.0 cleanly (signed with v1/v2/v3 release keystore) and restore\n• Spotify-Style Lyrics & Ringtone Pill: Compact live-following Lyrics card below Now Playing with Expand full-screen view, and Set Ringtone right next to Spatial 8D\n• Upgraded 8D Spatial DSP: Wider 360° binaural orbit, 0.64 ms Haas ITD, per-ear head-shadowing, and rear hall bloom with zero tearing\n• Playlist Double-Skip Fix: Songs now advance strictly one track at a time when finishing naturally\n• Faster Spotify & YouTube Import: 8-way concurrent JioSaavn-first matching cuts import times dramatically\n• Live JioSaavn Artist Picker & Safer Backups: Search almost any JioSaavn artist on onboarding, and JSON exports save to both Download/Musify/ and Download/\n• Privacy-First User Count: Sends one anonymous daily active-user ping via Aptabase (no accounts, no listening history)",
+  "download_url": "https://github.com/slok0066/Musify/releases/download/v4.2.0/app-arm64-v8a-release.apk",
+  "apk_url": "https://github.com/slok0066/Musify/releases/download/v4.2.0/app-arm64-v8a-release.apk",
   "mandatory": false
 }

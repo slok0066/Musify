@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:aptabase_flutter/aptabase_flutter.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'core/build_info.dart';
@@ -65,6 +67,29 @@ Future<void> main() async {
   // The C++ engine is warmed up *after* the first frame, so no user-facing
   // paint ever waits on an audio device.
   unawaited(warmUpAudio());
+  unawaited(_initAnalytics());
+}
+
+const String _kAptabaseAppKey = 'A-US-4420183458';
+const String _kAptabaseLastPingKey = 'musify.aptabase.last_ping_day';
+
+Future<void> _initAnalytics() async {
+  try {
+    await Aptabase.init(_kAptabaseAppKey);
+    // Cap to one event per device per UTC day to stay inside the 20k/mo free tier.
+    final prefs = await SharedPreferences.getInstance();
+    final today = DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    if (prefs.getString(_kAptabaseLastPingKey) == today) return;
+    await prefs.setString(_kAptabaseLastPingKey, today);
+    unawaited(
+      Aptabase.instance.trackEvent('app_active', {
+        'version': kAppVersion,
+        'build': kAppBuild,
+      }),
+    );
+  } catch (e) {
+    debugPrint('Aptabase skipped: $e');
+  }
 }
 
 Future<void> _startAudioService(PlaybackService player) async {
@@ -81,7 +106,7 @@ Future<void> _startAudioService(PlaybackService player) async {
       },
     ),
     config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.musify.musify.audio',
+      androidNotificationChannelId: 'com.slok0066.musify.audio',
       androidNotificationChannelName: 'Musify playback',
       androidNotificationChannelDescription: 'Playback controls for Musify',
       androidNotificationOngoing: false,

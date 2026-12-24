@@ -10,6 +10,7 @@ import '../cubits/library_cubit.dart';
 import '../cubits/player_cubit.dart';
 import '../navigation.dart';
 import 'add_to_playlist_sheet.dart';
+import 'ringtone_sheet.dart';
 import 'sheet_components.dart';
 import 'swiss_artwork.dart';
 
@@ -146,6 +147,14 @@ class _TrackOptions extends StatelessWidget {
                       } else {
                         library.download(track);
                       }
+                    },
+                  ),
+                  _Option(
+                    icon: Icons.notifications_active_outlined,
+                    label: 'SET AS RINGTONE',
+                    onTap: () {
+                      close();
+                      showRingtoneSheet(parentContext, track);
                     },
                   ),
                   if (track.artist.trim().isNotEmpty)

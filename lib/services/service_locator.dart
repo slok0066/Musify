@@ -22,9 +22,11 @@ import '../presentation/cubits/settings_cubit.dart';
 import 'backup_service.dart';
 import 'media_cache.dart';
 import 'network_monitor.dart';
+import 'ringtone_service.dart';
 import 'settings_service.dart';
 import 'update_service.dart';
 import 'player/playback_service.dart';
+import 'yt_first/youtube_service.dart';
 
 /// The one and only service locator.
 final GetIt locator = GetIt.instance;
@@ -145,7 +147,15 @@ void configureDependencies() {
       resolveSource: locator<MusicRepository>().resolvePlayable,
       resolveFallback: locator<MusicRepository>().resolveFallback,
       completedPath: locator<MusicRepository>().completedPathFor,
+      invalidateTrack: locator<MusicRepository>().invalidateTrack,
       settings: locator<SettingsService>(),
+    ),
+  );
+
+  locator.registerLazySingleton<RingtoneService>(
+    () => RingtoneService(
+      locator<MusicRepository>(),
+      playback: locator<PlaybackService>(),
     ),
   );
 
@@ -225,6 +235,7 @@ Future<void> bootstrapServices() async {
 /// Called *after* the first frame so the UI is on screen before a single
 /// sample is decoded — this is what keeps cold start under the PRD's 1.2 s.
 Future<void> warmUpAudio() async {
+  YoutubeService.warmPoToken();
   final player = locator<PlaybackService>();
   try {
     await player.initEngine();

@@ -143,8 +143,8 @@ class EightDControls extends StatelessWidget {
               Text('HOW THE ORBIT IS BUILT', style: SwissType.label.copyWith(color: t.inkFaint)),
               const SizedBox(height: SwissGrid.sm),
               Text(
-                'x = 2·sin θ   z = 2·cos θ   pan = 0.85·sin θ\n'
-                'rear cut-off tracks (cos θ + 1) / 2 between 3.2 kHz and 16 kHz\n'
+                'x = 2·sin θ   z = 2·cos θ   pan = 0.88·sin θ   itd ≤ 0.64 ms\n'
+                'head-shadow 2.4–16 kHz/ear, rear cut-off 3.2–16 kHz (cos θ < 0)\n'
                 'freeverb room 0.72, damping 0.50, wet 0 → 24% over 350 ms',
                 style: SwissType.mono.copyWith(color: t.inkMuted, fontSize: 10.5),
               ),

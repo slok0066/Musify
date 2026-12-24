@@ -1,0 +1,12 @@
+Musify is an ad-free, Swiss-minimalist Android music player with zero accounts, zero paid API keys, and privacy-first analytics (one anonymous daily active-user ping via Aptabase).
+
+Key features:
+- YouTube & JioSaavn up to 320 kbps streaming with bounded 256 KB HTTP range reads
+- Android Media3 ExoPlayer engine with a native Kotlin Spatial8DAudioProcessor
+- One-tap real-time 8D spatial orbit (Haas ITD, rear low-pass filter, hall reverb), 10-band parametric EQ, bass boost, and live 256-point FFT visualizer
+- Spotify-style scrollable synced lyrics below Now Playing (tap to seek, long-press to trim a ringtone)
+- Integrated 15s / 20s / 30s ringtone trimmer muxed natively via Android MediaExtractor & MediaMuxer
+- HD Canvas video loops from Apple Music & locally remuxed YouTube clips
+- Offline Vault downloads, LRU stream cache, public YouTube/Spotify playlist import, and JSON backup/restore
+- Carbon (dark) & Alabaster (light) themes with bundled fonts for consistent offline rendering
+- Quiet background update alerts via Android JobScheduler (ARM64-v8a split APK)

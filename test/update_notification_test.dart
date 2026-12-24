@@ -10,7 +10,7 @@ void main() {
   test('UpdateService configures and dedupes update notification channel',
       () async {
     final calls = <MethodCall>[];
-    const channel = MethodChannel('com.musify.musify/update_notification');
+    const channel = MethodChannel('com.slok0066.musify/update_notification');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       calls.add(call);

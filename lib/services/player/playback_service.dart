@@ -19,6 +19,7 @@ class PlayableSource {
     this.headers,
     this.useBoundedRange = false,
     this.contentType = 'audio/mp4',
+    this.totalBytes,
   });
 
   /// A filesystem path, or an http(s) URL.
@@ -28,6 +29,7 @@ class PlayableSource {
   final Map<String, String>? headers;
   final bool useBoundedRange;
   final String contentType;
+  final int? totalBytes;
 }
 
 /// Resolves a track to something playable and reports transfer progress.
@@ -58,9 +60,11 @@ class PlaybackService {
     required SettingsService settings,
     FallbackResolver? resolveFallback,
     CompletedPathLookup? completedPath,
+    void Function(Track track)? invalidateTrack,
   })  : _resolveSource = resolveSource,
         _resolveFallback = resolveFallback,
         _completedPath = completedPath,
+        _invalidateTrack = invalidateTrack,
         _settings = settings {
     _settings.addListener(_onSettingsChanged);
   }
@@ -68,14 +72,15 @@ class PlaybackService {
   final SourceResolver _resolveSource;
   final FallbackResolver? _resolveFallback;
   final CompletedPathLookup? _completedPath;
+  final void Function(Track track)? _invalidateTrack;
   final SettingsService _settings;
 
   SettingsService get settings => _settings;
 
   static const MethodChannel _dspChannel =
-      MethodChannel('com.musify.musify/audio_dsp');
+      MethodChannel('com.slok0066.musify/audio_dsp');
   static const EventChannel _fftEventChannel =
-      EventChannel('com.musify.musify/audio_fft');
+      EventChannel('com.slok0066.musify/audio_fft');
 
   final ValueNotifier<Track?> currentTrack = ValueNotifier<Track?>(null);
   final ValueNotifier<bool> isPlaying = ValueNotifier<bool>(false);
@@ -115,9 +120,23 @@ class PlaybackService {
 
   Timer? _crossfadeTimer;
   Timer? _sleepTimer;
+  Timer? _seekHintTimer;
   DateTime? _seekSuppressedUntil;
+  DateTime? _lastHintAt;
   bool _seekInFlight = false;
   Duration? _queuedSeekTarget;
+  String? _activeSourceTrackId;
+  PlayableSource? _activeSource;
+  int _recoveryGeneration = -1;
+  int _initialLoadingGeneration = -1;
+
+  bool hasLoadedTrack(String trackId) =>
+      currentTrack.value?.id == trackId &&
+      _player != null &&
+      _player!.processingState != ProcessingState.idle;
+
+  PlayableSource? activeSourceFor(String trackId) =>
+      _activeSourceTrackId == trackId ? _activeSource : null;
 
   bool _engineReady = false;
   bool _disposed = false;
@@ -216,29 +235,18 @@ class PlaybackService {
     _playerSubs.add(
       player.playerStateStream.listen((state) {
         if (_disposed || !identical(_player, player)) return;
-        final processing = state.processingState;
-        final playing = state.playing &&
-            processing != ProcessingState.completed &&
-            processing != ProcessingState.idle;
-        final buffering = processing == ProcessingState.loading ||
-            processing == ProcessingState.buffering;
+        onPlayerStateForTest(state);
+      }),
+    );
 
-        var changed = false;
-        if (isPlaying.value != playing) {
-          isPlaying.value = playing;
-          changed = true;
-        }
-        if (isBuffering.value != buffering) {
-          isBuffering.value = buffering;
-          changed = true;
-        }
-        if (processing == ProcessingState.completed && !_endHandledForTrack) {
-          _endHandledForTrack = true;
-          unawaited(_onNaturalFinish());
-        } else if (processing == ProcessingState.ready) {
-          _endHandledForTrack = false;
-        }
-        if (changed) _bump();
+    _playerSubs.add(
+      player.errorStream.listen((err) {
+        if (_disposed || !identical(_player, player)) return;
+        debugPrint('ExoPlayer runtime error: $err');
+        if (_initialLoadingGeneration == _playGeneration) return;
+        final track = currentTrack.value;
+        if (track == null || !track.isYouTube) return;
+        unawaited(_recoverFromRuntimeError(track, player));
       }),
     );
   }
@@ -435,10 +443,31 @@ class PlaybackService {
     if (queue.value.isNotEmpty) await _startCurrent();
   }
 
-  /// Kept for UI scrubber API compatibility; Media3 ExoPlayer seeks directly.
-  void hintSeek(Duration target) {}
+  /// Pre-warms target byte range while dragging the scrubber on live streams,
+  /// ensuring the final resting finger offset is prefetched immediately.
+  void hintSeek(Duration target) {
+    final total = duration.value;
+    final bounded = _activeBoundedSource;
+    if (total <= Duration.zero || bounded == null) return;
+    _seekHintTimer?.cancel();
+    final fraction = target.inMilliseconds / total.inMilliseconds;
+    final now = DateTime.now();
+    if (_lastHintAt == null ||
+        now.difference(_lastHintAt!) >= const Duration(milliseconds: 200)) {
+      _lastHintAt = now;
+      bounded.prefetchAtFraction(fraction);
+      return;
+    }
+    _seekHintTimer = Timer(const Duration(milliseconds: 65), () {
+      final active = _activeBoundedSource;
+      if (_disposed || active == null) return;
+      _lastHintAt = DateTime.now();
+      active.prefetchAtFraction(fraction);
+    });
+  }
 
   Future<void> seek(Duration target) async {
+    _seekHintTimer?.cancel();
     if (_crossfading) _abortCrossfade();
     final total = duration.value;
     var clamped = target;
@@ -568,6 +597,7 @@ class PlaybackService {
         Uri.parse(source.path),
         headers: source.headers,
         contentType: source.contentType,
+        totalBytes: source.totalBytes,
         tag: track,
       )..warmup();
       if (trackAsPrimary) {
@@ -605,7 +635,9 @@ class PlaybackService {
     bufferFraction.value = null;
     errorText.value = null;
     isBuffering.value = true;
-    _endHandledForTrack = false;
+    // Stay armed until the new source reaches ready; just_audio's stop() re-emits
+    // completed with playing=false, which would otherwise trigger a second skip.
+    _endHandledForTrack = true;
     _advanceShuffleCursor();
     _bump();
 
@@ -644,18 +676,28 @@ class PlaybackService {
     }
 
     Future<bool> loadAndPlay(PlayableSource s) async {
-      final audioSource = _toAudioSource(s, track: track, trackAsPrimary: true);
-      final loadedDur = await player.setAudioSource(audioSource);
-      if (_disposed || gen != _playGeneration) return true;
-      if (loadedDur != null && loadedDur > Duration.zero) {
-        duration.value = loadedDur;
+      _initialLoadingGeneration = gen;
+      try {
+        _activeSourceTrackId = track.id;
+        _activeSource = s;
+        final audioSource =
+            _toAudioSource(s, track: track, trackAsPrimary: true);
+        final loadedDur = await player.setAudioSource(audioSource);
+        if (_disposed || gen != _playGeneration) return true;
+        if (loadedDur != null && loadedDur > Duration.zero) {
+          duration.value = loadedDur;
+        }
+        await player.setVolume(_effectiveVolume());
+        isPlaying.value = true;
+        isBuffering.value = false;
+        _bump();
+        unawaited(player.play());
+        return true;
+      } finally {
+        if (_initialLoadingGeneration == gen) {
+          _initialLoadingGeneration = -1;
+        }
       }
-      await player.setVolume(_effectiveVolume());
-      isPlaying.value = true;
-      isBuffering.value = false;
-      _bump();
-      unawaited(player.play());
-      return true;
     }
 
     try {
@@ -694,6 +736,69 @@ class PlaybackService {
           }
         }),
       );
+    }
+  }
+
+  Future<void> _recoverFromRuntimeError(Track track, AudioPlayer player) async {
+    final gen = _playGeneration;
+    if (_recoveryGeneration == gen || _disposed || !identical(_player, player)) {
+      return;
+    }
+    _recoveryGeneration = gen;
+    final resumePos = position.value;
+    final prevPath = _activeSource?.path;
+
+    isBuffering.value = true;
+    errorText.value = null;
+    _bump();
+
+    _invalidateTrack?.call(track);
+    PlayableSource? nextSource = await _resolveFor(track);
+    if (_disposed || gen != _playGeneration || !identical(_player, player)) {
+      return;
+    }
+    if (nextSource == null || nextSource.path == prevPath) {
+      nextSource = await _resolveFallback?.call(track);
+      if (_disposed || gen != _playGeneration || !identical(_player, player)) {
+        return;
+      }
+    }
+    if (nextSource == null) {
+      errorText.value = 'PLAYBACK ERROR';
+      isBuffering.value = false;
+      isPlaying.value = false;
+      _bump();
+      return;
+    }
+
+    try {
+      _activeSourceTrackId = track.id;
+      _activeSource = nextSource;
+      final audioSource =
+          _toAudioSource(nextSource, track: track, trackAsPrimary: true);
+      final loadedDur = await player.setAudioSource(
+        audioSource,
+        initialPosition: resumePos > Duration.zero ? resumePos : Duration.zero,
+      );
+      if (_disposed || gen != _playGeneration || !identical(_player, player)) {
+        return;
+      }
+      if (loadedDur != null && loadedDur > Duration.zero) {
+        duration.value = loadedDur;
+      }
+      await player.setVolume(_effectiveVolume());
+      isPlaying.value = true;
+      isBuffering.value = false;
+      errorText.value = null;
+      _bump();
+      unawaited(player.play());
+    } catch (e) {
+      debugPrint('Runtime playback recovery failed for ${track.id}: $e');
+      if (_disposed || gen != _playGeneration) return;
+      errorText.value = 'PLAYBACK ERROR';
+      isBuffering.value = false;
+      isPlaying.value = false;
+      _bump();
     }
   }
 
@@ -745,6 +850,35 @@ class PlaybackService {
     }
   }
 
+  @visibleForTesting
+  void onPlayerStateForTest(PlayerState state) {
+    final processing = state.processingState;
+    final playing = state.playing &&
+        processing != ProcessingState.completed &&
+        processing != ProcessingState.idle;
+    final buffering = processing == ProcessingState.loading ||
+        processing == ProcessingState.buffering;
+
+    var changed = false;
+    if (isPlaying.value != playing) {
+      isPlaying.value = playing;
+      changed = true;
+    }
+    if (isBuffering.value != buffering) {
+      isBuffering.value = buffering;
+      changed = true;
+    }
+    if (processing == ProcessingState.completed &&
+        !_endHandledForTrack &&
+        _initialLoadingGeneration != _playGeneration) {
+      _endHandledForTrack = true;
+      unawaited(_onNaturalFinish());
+    } else if (processing == ProcessingState.ready) {
+      _endHandledForTrack = false;
+    }
+    if (changed) _bump();
+  }
+
   Future<void> _onNaturalFinish() async {
     if (_disposed || _crossfading) return;
 
@@ -752,7 +886,6 @@ class PlaybackService {
       final player = _player;
       if (player != null) {
         try {
-          _endHandledForTrack = false;
           await player.seek(Duration.zero);
           await player.play();
           return;
@@ -827,6 +960,9 @@ class PlaybackService {
         AudioSource.file(stagedPath, tag: next),
       );
       if (_disposed || !_crossfading) {
+        if (identical(_crossfadeIncoming, incoming)) {
+          _crossfadeIncoming = null;
+        }
         await incoming.dispose();
         return;
       }
@@ -867,7 +1003,6 @@ class PlaybackService {
           _crossfading = false;
           _crossfadeOutgoing = null;
           _outgoingBoundedSource = null;
-          unawaited(outgoing?.stop());
           unawaited(outgoing?.dispose());
           outgoingBounded?.dispose();
           if (!_disposed && _settings.value.prefetchNext) {
@@ -895,7 +1030,6 @@ class PlaybackService {
     final incoming = _crossfadeIncoming;
     _crossfadeIncoming = null;
     if (incoming != null) {
-      unawaited(incoming.stop());
       unawaited(incoming.dispose());
     }
     _incomingBoundedSource?.dispose();
@@ -903,7 +1037,6 @@ class PlaybackService {
     final outgoing = _crossfadeOutgoing;
     _crossfadeOutgoing = null;
     if (outgoing != null) {
-      unawaited(outgoing.stop());
       unawaited(outgoing.dispose());
     }
     _outgoingBoundedSource?.dispose();
@@ -1107,6 +1240,7 @@ class PlaybackService {
 
   Future<void> disposeEngine() async {
     _disposed = true;
+    _seekHintTimer?.cancel();
     _settings.removeListener(_onSettingsChanged);
     _abortCrossfade();
     _sleepTimer?.cancel();

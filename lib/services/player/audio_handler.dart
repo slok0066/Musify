@@ -36,6 +36,7 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   StreamSubscription<void>? _noisySub;
   StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
   StreamSubscription<Set<AudioDevice>>? _devicesSub;
+  final List<ValueListenable<Object?>> _watched = [];
   Timer? _positionTicker;
   bool _disposed = false;
 
@@ -182,6 +183,7 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   void _attach() {
     void listen(ValueListenable<Object?> notifier) {
       notifier.addListener(_onEngineChanged);
+      _watched.add(notifier);
     }
 
     listen(_player.currentTrack);
@@ -198,6 +200,7 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     listen(_player.stateRevision);
 
     _positionTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed) return;
       final position = _player.position.value;
       if (position == _lastPosition && !_player.isPlaying.value) return;
       _publish();
@@ -360,7 +363,7 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> customAction(String name, [Map<String, dynamic>? extras]) async {
     if (name == '8D Audio') {
-      _player.toggle8D();
+      await _player.toggle8D();
     }
   }
 
@@ -370,6 +373,10 @@ class MusifyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> disposeAdapter() async {
     _disposed = true;
     _positionTicker?.cancel();
+    for (final notifier in _watched) {
+      notifier.removeListener(_onEngineChanged);
+    }
+    _watched.clear();
     _player.isPlaying.removeListener(_onPlayingChanged);
     await _noisySub?.cancel();
     await _interruptionSub?.cancel();

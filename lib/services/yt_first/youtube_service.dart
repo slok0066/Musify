@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -53,7 +54,7 @@ class YoutubeService {
   }
 
   /// Warms manifest URLs (no audio bytes) for top visible YouTube tracks.
-  void warmCandidates(Iterable<Track> tracks, {int max = 2}) {
+  void warmCandidates(Iterable<Track> tracks, {int max = 6}) {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
     for (final track in tracks.take(max)) {
       prefetchCandidate(track);
@@ -77,41 +78,93 @@ class YoutubeService {
     return _stagedFile(videoId);
   }
 
-  /// Resolves playable streaming audio candidates, trying direct `YoutubeApiClient.android`
-  /// first (fast & reliable) and falling back to Piped/Invidious only if needed.
-  Stream<YtAudioCandidate> resolveAudioCandidates(Track track) async* {
+  static const String _androidSdklessUa =
+      'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+  static const String _visionOsUa =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
+      '(KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  static const MethodChannel _potChannel =
+      MethodChannel('com.slok0066.musify/youtube_pot');
+
+  /// Warms Android's WebView BotGuard minter in the background so the first
+  /// YouTube track resolve mints PO tokens in ~1-2 ms.
+  static void warmPoToken() {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    unawaited(
+      _potChannel.invokeMethod<void>('warmUp').catchError((Object _) {}),
+    );
+  }
+
+  /// Drops any cached stream candidate for [track] (e.g. after a runtime HTTP 403/expiry).
+  void invalidateCandidate(Track track) {
+    final videoId = track.videoId;
+    if (videoId != null) _candidateCache.remove(videoId);
+  }
+
+  /// Resolves playable streaming audio candidates, preferring `VISIONOS` with a
+  /// BotGuard PO token (~400 ms, unrestricted full-track byte ranges for seek),
+  /// then direct `ANDROID` sdkless, `youtube_explode`, Piped, and Invidious.
+  Stream<YtAudioCandidate> resolveAudioCandidates(
+    Track track, {
+    bool forceRefresh = false,
+  }) async* {
     final videoId = track.videoId;
     if (videoId == null) return;
 
-    final cached = _candidateCache[videoId];
-    if (cached != null && cached.isValid) {
-      yield cached.candidate;
+    if (!forceRefresh) {
+      final cached = _candidateCache[videoId];
+      if (cached != null && cached.isValid) {
+        yield cached.candidate;
+      }
+    } else {
+      _candidateCache.remove(videoId);
     }
 
-    final direct = await _explodeCandidates(videoId);
-    for (final candidate in rankYtAudio(direct)) {
+    final directFast =
+        await _innertubeCandidates(videoId, forceRefresh: forceRefresh);
+    for (final candidate in rankYtAudio(directFast)) {
       _candidateCache[videoId] = _CachedCandidate(
         candidate,
-        DateTime.now().add(const Duration(hours: 4)),
+        DateTime.now().add(
+          candidate.source == 'innertube_visionos'
+              ? const Duration(hours: 4)
+              : const Duration(minutes: 10),
+        ),
       );
       yield candidate;
     }
 
-    final piped = await _pipedCandidates(videoId);
-    for (final candidate in rankYtAudio(piped)) {
-      _candidateCache[videoId] = _CachedCandidate(
-        candidate,
-        DateTime.now().add(const Duration(hours: 4)),
-      );
-      yield candidate;
-    }
+    if (directFast.isEmpty) {
+      final explode = await _explodeCandidates(videoId);
+      for (final candidate in rankYtAudio(explode)) {
+        _candidateCache[videoId] = _CachedCandidate(
+          candidate,
+          DateTime.now().add(const Duration(hours: 4)),
+        );
+        yield candidate;
+      }
 
-    for (final candidate in _invidiousCandidates(videoId)) {
-      _candidateCache[videoId] = _CachedCandidate(
-        candidate,
-        DateTime.now().add(const Duration(hours: 4)),
-      );
-      yield candidate;
+      if (explode.isEmpty) {
+        final piped = await _pipedCandidates(videoId);
+        for (final candidate in rankYtAudio(piped)) {
+          _candidateCache[videoId] = _CachedCandidate(
+            candidate,
+            DateTime.now().add(const Duration(hours: 4)),
+          );
+          yield candidate;
+        }
+
+        if (piped.isEmpty) {
+          final invidious = await _verifiedInvidiousCandidates(videoId);
+          for (final candidate in invidious) {
+            _candidateCache[videoId] = _CachedCandidate(
+              candidate,
+              DateTime.now().add(const Duration(hours: 4)),
+            );
+            yield candidate;
+          }
+        }
+      }
     }
   }
 
@@ -139,50 +192,18 @@ class YoutubeService {
     final cached = await _stagedFile(videoId);
     if (cached != null) return cached;
 
-    final staged = await _stageFirst(
-      track,
-      await _explodeCandidates(videoId),
-      maxAttempts: 2,
-      onProgress: onProgress,
-    );
-    if (staged != null) return staged;
-
-    final piped = await _stageFirst(
-      track,
-      await _pipedCandidates(videoId),
-      maxAttempts: 1,
-      onProgress: onProgress,
-    );
-    if (piped != null) return piped;
-
-    final proxied = await _stageFirst(
-      track,
-      _invidiousCandidates(videoId),
-      maxAttempts: 1,
-      onProgress: onProgress,
-    );
-    if (proxied != null) return proxied;
+    var attempts = 0;
+    await for (final candidate in resolveAudioCandidates(track)) {
+      if (attempts >= 3) break;
+      attempts++;
+      final path = await _download(track, candidate, onProgress: onProgress);
+      if (path != null) return path;
+    }
 
     debugPrint(
       'yt-first playback FAIL source=none title="${track.title}" '
       'host=- error=no playable stream',
     );
-    return null;
-  }
-
-  Future<String?> _stageFirst(
-    Track track,
-    List<YtAudioCandidate> candidates, {
-    required int maxAttempts,
-    ValueChanged<double?>? onProgress,
-  }) async {
-    var attempts = 0;
-    for (final candidate in rankYtAudio(candidates)) {
-      if (attempts == maxAttempts) break;
-      attempts++;
-      final path = await _download(track, candidate, onProgress: onProgress);
-      if (path != null) return path;
-    }
     return null;
   }
 
@@ -290,44 +311,91 @@ class YoutubeService {
   }
 
   Future<List<YtAudioCandidate>> _pipedCandidates(String videoId) async {
+    final completer = Completer<List<YtAudioCandidate>>();
+    var remaining = YtFirstConfig.pipedInstances.length;
+    if (remaining == 0) return const [];
+
     for (final base in YtFirstConfig.pipedInstances) {
-      try {
-        final response =
-            await _dio.get<Map<String, dynamic>>('$base/streams/$videoId');
-        final data = response.data;
-        if (data == null || data['error'] != null) continue;
-
-        final streams = data['audioStreams'];
-        if (streams is! List) continue;
-
-        final out = <YtAudioCandidate>[];
-        for (final raw in streams) {
-          if (raw is! Map) continue;
-          final stream = raw.cast<Object?, Object?>();
-          final url = stream['url']?.toString() ?? '';
-          if (!url.startsWith('http')) continue;
-
-          final mime = stream['mimeType']?.toString() ??
-              stream['format']?.toString() ??
-              '';
-          final codec = stream['codec']?.toString() ?? '';
-          out.add(
-            YtAudioCandidate(
-              itag: _int(stream['itag']),
-              container: _containerFor(mime.isEmpty ? codec : mime),
-              codec: codec.isEmpty ? mime : codec,
-              bitrateKbps: _int(stream['bitrate']),
-              url: url,
-              userAgent: YtFirstConfig.browserUserAgent,
-              source: 'piped',
-            ),
-          );
+      unawaited(() async {
+        try {
+          final response = await _dio
+              .get<Map<String, dynamic>>(
+                '$base/streams/$videoId',
+                options: Options(
+                  connectTimeout: const Duration(seconds: 2),
+                  receiveTimeout: const Duration(milliseconds: 2500),
+                ),
+              )
+              .timeout(const Duration(milliseconds: 2800));
+          final data = response.data;
+          final streams =
+              (data != null && data['error'] == null) ? data['audioStreams'] : null;
+          if (streams is List) {
+            final out = <YtAudioCandidate>[];
+            for (final raw in streams) {
+              if (raw is! Map) continue;
+              final stream = raw.cast<Object?, Object?>();
+              final url = stream['url']?.toString() ?? '';
+              if (!url.startsWith('http')) continue;
+              final mime = stream['mimeType']?.toString() ??
+                  stream['format']?.toString() ??
+                  '';
+              final codec = stream['codec']?.toString() ?? '';
+              final len = _int(stream['contentLength']);
+              out.add(
+                YtAudioCandidate(
+                  itag: _int(stream['itag']),
+                  container: _containerFor(mime.isEmpty ? codec : mime),
+                  codec: codec.isEmpty ? mime : codec,
+                  bitrateKbps: _int(stream['bitrate']),
+                  url: url,
+                  userAgent: YtFirstConfig.browserUserAgent,
+                  contentLength: len > 0 ? len : null,
+                  source: 'piped',
+                ),
+              );
+            }
+            if (out.isNotEmpty && !completer.isCompleted) {
+              completer.complete(out);
+              return;
+            }
+          }
+        } catch (e) {
+          debugPrint('yt-first: Piped streams failed on $base: $e');
+        } finally {
+          remaining--;
+          if (remaining == 0 && !completer.isCompleted) {
+            completer.complete(const []);
+          }
         }
-        if (out.isNotEmpty) return out;
-      } catch (e) {
-        debugPrint('yt-first: Piped streams failed on $base: $e');
-      }
+      }());
     }
+
+    return completer.future.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => const [],
+    );
+  }
+
+  /// Only returns the Invidious proxy candidate if it responds quickly, so a
+  /// dead proxy never stalls ExoPlayer for 18 seconds before Saavn fallback.
+  Future<List<YtAudioCandidate>> _verifiedInvidiousCandidates(
+      String videoId) async {
+    final candidates = _invidiousCandidates(videoId);
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return candidates;
+    try {
+      final probe = await _dio
+          .head<void>(
+            candidates.first.url,
+            options: Options(
+              connectTimeout: const Duration(milliseconds: 1500),
+              receiveTimeout: const Duration(milliseconds: 1500),
+              validateStatus: (s) => s != null && s < 400,
+            ),
+          )
+          .timeout(const Duration(milliseconds: 1800));
+      if ((probe.statusCode ?? 500) < 400) return candidates;
+    } catch (_) {}
     return const [];
   }
 
@@ -348,15 +416,214 @@ class YoutubeService {
     ];
   }
 
-  /// `android` is the only client that resolves popular label uploads; `ios`
-  /// and `androidVr` answer 403 or a sign-in prompt after several seconds, so
-  /// Invidious takes over instead of paying for that timeout.
+  Future<({String visitorData, String sessionPot, String contentPot})?>
+      _fetchPoTokens(String videoId, {bool forceRefresh = false}) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
+    try {
+      final raw = await _potChannel
+          .invokeMapMethod<String, dynamic>('getTokens', {
+            'videoId': videoId,
+            'forceRefresh': forceRefresh,
+          })
+          .timeout(const Duration(seconds: 7));
+      if (raw == null) return null;
+      final vd = raw['visitorData']?.toString() ?? '';
+      final sPot = raw['sessionPot']?.toString() ?? '';
+      final cPot = raw['contentPot']?.toString() ?? '';
+      if (vd.isEmpty || sPot.isEmpty || cPot.isEmpty) return null;
+      return (visitorData: vd, sessionPot: sPot, contentPot: cPot);
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      debugPrint('yt-first: poToken fetch skipped for $videoId: $e');
+      return null;
+    }
+  }
+
+  /// Resolves direct Innertube streams: `VISIONOS` with BotGuard PO tokens
+  /// first (supports unrestricted full-track seeks), falling back to
+  /// `ANDROID` sdkless (`20.10.38`) when BotGuard is unavailable.
+  Future<List<YtAudioCandidate>> _innertubeCandidates(
+    String videoId, {
+    bool forceRefresh = false,
+  }) async {
+    final tokens = await _fetchPoTokens(videoId, forceRefresh: forceRefresh);
+    if (tokens != null) {
+      final visionCandidates = await _visionOsCandidates(videoId, tokens);
+      if (visionCandidates.isNotEmpty) return visionCandidates;
+    }
+    return _androidInnertubeCandidates(videoId);
+  }
+
+  Future<List<YtAudioCandidate>> _visionOsCandidates(
+    String videoId,
+    ({String visitorData, String sessionPot, String contentPot}) tokens,
+  ) async {
+    try {
+      final res = await _dio
+          .post<Map<String, dynamic>>(
+            'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+            data: {
+              'videoId': videoId,
+              'contentCheckOk': true,
+              'racyCheckOk': true,
+              'serviceIntegrityDimensions': {
+                'poToken': tokens.contentPot,
+              },
+              'context': {
+                'client': {
+                  'clientName': 'VISIONOS',
+                  'clientVersion': '1.02',
+                  'deviceMake': 'Apple',
+                  'deviceModel': 'RealityDevice17,1',
+                  'userAgent': _visionOsUa,
+                  'osName': 'visionOS',
+                  'osVersion': '26.5',
+                  'hl': 'en',
+                  'timeZone': 'UTC',
+                  'utcOffsetMinutes': 0,
+                  'visitorData': tokens.visitorData,
+                },
+              },
+            },
+            options: Options(
+              headers: {
+                'User-Agent': _visionOsUa,
+                'Content-Type': 'application/json',
+                'X-Goog-Visitor-Id': tokens.visitorData,
+              },
+              connectTimeout: const Duration(seconds: 3),
+              receiveTimeout: const Duration(seconds: 4),
+            ),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      final data = res.data;
+      if (data == null) return const [];
+      return parseInnertubeFormats(
+        data,
+        userAgent: _visionOsUa,
+        potQuery: tokens.sessionPot,
+        source: 'innertube_visionos',
+      );
+    } catch (e) {
+      debugPrint('yt-first: visionOS innertube failed for $videoId: $e');
+      return const [];
+    }
+  }
+
+  Future<List<YtAudioCandidate>> _androidInnertubeCandidates(
+      String videoId) async {
+    try {
+      final res = await _dio
+          .post<Map<String, dynamic>>(
+            'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+            data: {
+              'videoId': videoId,
+              'contentCheckOk': true,
+              'racyCheckOk': true,
+              'context': {
+                'client': {
+                  'clientName': 'ANDROID',
+                  'clientVersion': '20.10.38',
+                  'userAgent': _androidSdklessUa,
+                  'hl': 'en',
+                  'timeZone': 'UTC',
+                  'utcOffsetMinutes': 0,
+                  'osName': 'Android',
+                  'osVersion': '11',
+                },
+              },
+            },
+            options: Options(
+              headers: const {
+                'User-Agent': _androidSdklessUa,
+                'Content-Type': 'application/json',
+              },
+              connectTimeout: const Duration(seconds: 3),
+              receiveTimeout: const Duration(seconds: 4),
+            ),
+          )
+          .timeout(const Duration(seconds: 4));
+
+      final data = res.data;
+      if (data == null) return const [];
+      return parseInnertubeFormats(data, userAgent: _androidSdklessUa);
+    } catch (e) {
+      debugPrint('yt-first: direct innertube failed for $videoId: $e');
+      return const [];
+    }
+  }
+
+  @visibleForTesting
+  static List<YtAudioCandidate> parseInnertubeFormats(
+    Map<String, dynamic> data, {
+    String userAgent = _androidSdklessUa,
+    String? potQuery,
+    String source = 'innertube_android',
+  }) {
+    final playStatus = (data['playabilityStatus'] as Map?)?['status']?.toString();
+    if (playStatus != null &&
+        playStatus.isNotEmpty &&
+        playStatus != 'OK' &&
+        playStatus != 'CONTENT_CHECK_REQUIRED') {
+      return const [];
+    }
+    final streaming = data['streamingData'];
+    if (streaming is! Map) return const [];
+    final adaptive = streaming['adaptiveFormats'];
+    if (adaptive is! List) return const [];
+
+    final out = <YtAudioCandidate>[];
+    for (final raw in adaptive) {
+      if (raw is! Map) continue;
+      final fmt = raw.cast<Object?, Object?>();
+      final rawUrl = fmt['url']?.toString() ?? '';
+      if (!rawUrl.startsWith('http')) continue;
+      final mime = fmt['mimeType']?.toString() ?? '';
+      if (!mime.toLowerCase().startsWith('audio/')) continue;
+
+      final audioTrack = fmt['audioTrack'];
+      if (audioTrack is Map && audioTrack['audioIsDefault'] == false) {
+        continue;
+      }
+
+      final url = (potQuery != null &&
+              potQuery.isNotEmpty &&
+              !rawUrl.contains('pot='))
+          ? '$rawUrl${rawUrl.contains('?') ? '&' : '?'}pot=${Uri.encodeQueryComponent(potQuery)}'
+          : rawUrl;
+
+      final itag = _int(fmt['itag']);
+      final bitrateBps = _int(fmt['bitrate']);
+      final contentLength = _int(fmt['contentLength']);
+      out.add(
+        YtAudioCandidate(
+          itag: itag,
+          container: _containerFor(mime),
+          codec: mime,
+          bitrateKbps: bitrateBps > 0 ? (bitrateBps / 1000).round() : 128,
+          url: url,
+          userAgent: userAgent,
+          contentLength: contentLength > 0 ? contentLength : null,
+          source: source,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Fallback via `youtube_explode_dart` `androidSdkless` without watch-page scrape.
   Future<List<YtAudioCandidate>> _explodeCandidates(String videoId) async {
-    const client = YoutubeApiClient.android;
+    const client = YoutubeApiClient.androidSdkless;
     try {
       final manifest = await _yt.videos.streams
-          .getManifest(videoId, ytClients: [client])
-          .timeout(YtFirstConfig.requestTimeout);
+          .getManifest(
+            videoId,
+            ytClients: [client],
+            requireWatchPage: false,
+          )
+          .timeout(const Duration(seconds: 4));
       final ua = _userAgent(client);
       return [
         for (final stream in manifest.audioOnly)
@@ -367,6 +634,8 @@ class YoutubeService {
             bitrateKbps: stream.bitrate.kiloBitsPerSecond.round(),
             url: stream.url.toString(),
             userAgent: ua,
+            contentLength:
+                stream.size.totalBytes > 0 ? stream.size.totalBytes : null,
             source: 'youtube_explode_${_clientName(client)}',
           ),
       ];

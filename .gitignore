@@ -45,6 +45,7 @@ migrate_working_dir/
 *.dex
 *.keystore
 *.jks
+**/android/key.properties
 
 # Windows related
 windows/flutter/ephemeral/

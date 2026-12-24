@@ -62,6 +62,15 @@ void main() {
       expect(parsed.title, 'Believer');
       expect(parsed.artist, 'ImagineDragons');
     });
+
+    test('extracts clean song title from multi-pipe YouTube titles and strips - Topic / VEVO', () {
+      final parsed = YtTitles.parse(
+        'Kesariya (Full Video) | Brahmastra | Ranbir Kapoor | Pritam | Arijit Singh #bollywood',
+        'Sony Music India - Topic',
+      );
+      expect(parsed.title, 'Kesariya');
+      expect(parsed.artist, 'Sony Music India');
+    });
   });
 
   group('Audio ranking', () {
@@ -134,9 +143,83 @@ void main() {
       expect(candidate, isNotNull);
       expect(
         candidate!.source,
-        anyOf('youtube_explode_ANDROID', 'youtube_explode_IOS', 'invidious', 'piped'),
+        anyOf(
+          'innertube_visionos',
+          'innertube_android',
+          'youtube_explode_ANDROID',
+          'youtube_explode_IOS',
+          'invidious',
+          'piped',
+        ),
       );
       expect(candidate.url, isNotEmpty);
+    });
+
+    test('parseInnertubeFormats appends session potQuery without altering existing query params', () {
+      final payload = {
+        'playabilityStatus': {'status': 'OK'},
+        'streamingData': {
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 129000,
+              'contentLength': '10437967',
+              'url': 'https://rr1.googlevideo.com/videoplayback?itag=140&met=1,2',
+            },
+          ],
+        },
+      };
+
+      final parsed = YoutubeService.parseInnertubeFormats(
+        payload,
+        potQuery: 'pot_token+1/2',
+        source: 'innertube_visionos',
+      );
+      expect(parsed.length, 1);
+      expect(parsed.first.source, 'innertube_visionos');
+      expect(parsed.first.url, contains('met=1,2'));
+      expect(parsed.first.url, endsWith('&pot=pot_token%2B1%2F2'));
+    });
+
+    test('parseInnertubeFormats extracts audio tracks with contentLength and prefers itag 140',
+        () {
+      final payload = {
+        'playabilityStatus': {'status': 'OK'},
+        'streamingData': {
+          'adaptiveFormats': [
+            {
+              'itag': 251,
+              'mimeType': 'audio/webm; codecs="opus"',
+              'bitrate': 160000,
+              'contentLength': '3400000',
+              'url': 'https://rr1.googlevideo.com/videoplayback?itag=251',
+            },
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 129000,
+              'contentLength': '3084808',
+              'url': 'https://rr1.googlevideo.com/videoplayback?itag=140',
+            },
+            {
+              'itag': 137,
+              'mimeType': 'video/mp4; codecs="avc1"',
+              'bitrate': 2000000,
+              'url': 'https://rr1.googlevideo.com/videoplayback?itag=137',
+            },
+          ],
+        },
+      };
+
+      final parsed = YoutubeService.parseInnertubeFormats(payload);
+      final ranked = rankYtAudio(parsed);
+      expect(ranked.length, 2);
+      expect(ranked.first.itag, 140);
+      expect(ranked.first.contentLength, 3084808);
+      expect(ranked.first.source, 'innertube_android');
+      expect(ranked.last.itag, 251);
+      expect(ranked.last.contentLength, 3400000);
     });
   });
 }

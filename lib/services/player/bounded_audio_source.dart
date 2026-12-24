@@ -10,10 +10,39 @@ import 'dart:typed_data';
 
 import 'package:just_audio/just_audio.dart';
 
+class _InFlightBlock {
+  _InFlightBlock(this.start);
+
+  final int start;
+  final List<int> buffer = <int>[];
+  bool done = false;
+  bool aborted = false;
+  bool hasReader = false;
+  HttpClientRequest? req;
+  Completer<void>? _tick;
+
+  void append(List<int> chunk) {
+    buffer.addAll(chunk);
+    notify();
+  }
+
+  void notify() {
+    final t = _tick;
+    if (t != null && !t.isCompleted) {
+      _tick = null;
+      t.complete();
+    }
+  }
+
+  Future<void> waitForUpdate() {
+    return (_tick ??= Completer<void>()).future;
+  }
+}
+
 /// A [StreamAudioSource] that translates ExoPlayer's unbounded range requests
-/// (`Range: bytes=0-` or `bytes=N-`) into bounded 512 KB upstream HTTP range
-/// chunks (`Range: bytes=start-end`), preventing Google Video CDN HTTP 403s on
-/// adaptive YouTube DASH audio streams while keeping instant start & seeking.
+/// (`Range: bytes=0-` or `bytes=N-`) into bounded 256 KB upstream HTTP range
+/// chunks (`Range: bytes=start-end`), preventing CDN HTTP 403s while keeping
+/// instant start, scrubbing, and backward replay.
 class BoundedRangeAudioSource extends StreamAudioSource {
   BoundedRangeAudioSource(
     this.url, {
@@ -35,9 +64,9 @@ class BoundedRangeAudioSource extends StreamAudioSource {
   final String contentType;
   final HttpClient _http;
 
-  static const int chunkSize = 512 * 1024;
-  static const int _probeBytes = 64 * 1024;
-  static const int _maxCachedChunks = 12; // ~6 MB bounded RAM cache
+  static const int chunkSize = 256 * 1024;
+  static const int _probeBytes = 256 * 1024;
+  static const int _maxCachedChunks = 24; // ~6 MB bounded RAM cache
 
   int? _totalBytes;
   String _resolvedContentType;
@@ -47,14 +76,109 @@ class BoundedRangeAudioSource extends StreamAudioSource {
   /// Cached byte blocks keyed by their start offset (`start` -> `[start, start + bytes.length)`).
   final LinkedHashMap<int, Uint8List> _chunkCache =
       LinkedHashMap<int, Uint8List>();
+  final Map<int, _InFlightBlock> _inFlightBlocks = {};
+  int? _activeHintBlockStart;
 
   int? get totalBytes => _totalBytes;
 
-  /// Pre-warms TLS + initial 64 KB header/audio block asynchronously so
-  /// ExoPlayer's first read hits RAM instead of waiting on a round-trip.
+  /// Pre-warms initial header/audio bytes asynchronously so ExoPlayer's first
+  /// read hits RAM instead of waiting on a sequential round-trip.
   void warmup() {
-    if (_disposed || (_totalBytes != null && _totalBytes! > 0)) return;
+    if (_disposed) return;
+    if (_totalBytes != null && _totalBytes! > 0) {
+      unawaited(_prefetchBlock(0, isHint: false));
+      return;
+    }
     unawaited(_ensureProbed().catchError((Object _) {}));
+  }
+
+  /// Pre-warms the 256 KB block around [fraction] (e.g. while scrubbing) so
+  /// releasing or seeking lands on bytes already cached or actively streaming.
+  void prefetchAtFraction(double fraction) {
+    final total = _totalBytes;
+    if (_disposed || total == null || total <= 0) return;
+    final clamped = fraction.clamp(0.0, 0.99);
+    final rawOffset = (total * clamped).floor();
+    final blockStart = (rawOffset ~/ chunkSize) * chunkSize;
+
+    // Abort obsolete drag-hint transfers so bandwidth stays focused on the latest target.
+    final prevHint = _activeHintBlockStart;
+    if (prevHint != null && prevHint != blockStart) {
+      final prev = _inFlightBlocks[prevHint];
+      if (prev != null && !prev.hasReader) {
+        prev.aborted = true;
+        prev.notify();
+        try {
+          prev.req?.abort();
+        } catch (_) {}
+        _inFlightBlocks.remove(prevHint);
+      }
+    }
+    _activeHintBlockStart = blockStart;
+    unawaited(_prefetchBlock(blockStart, isHint: true));
+  }
+
+  Future<Uint8List?> _prefetchBlock(
+    int blockStart, {
+    required bool isHint,
+  }) async {
+    final total = _totalBytes;
+    if (_disposed || total == null || total <= 0 || blockStart >= total) {
+      return null;
+    }
+    final existing = _readCachedSlice(blockStart, blockStart + 1);
+    if (existing != null) return existing;
+    if (_inFlightBlocks.containsKey(blockStart)) return null;
+
+    final inFlight = _InFlightBlock(blockStart);
+    _inFlightBlocks[blockStart] = inFlight;
+
+    final blockEnd = math.min(blockStart + chunkSize - 1, total - 1);
+    try {
+      final req = await _http.getUrl(url).timeout(const Duration(seconds: 6));
+      if (_disposed || inFlight.aborted) {
+        req.abort();
+        return null;
+      }
+      inFlight.req = req;
+      _applyHeaders(req, blockStart, blockEnd);
+      final res = await req.close().timeout(const Duration(seconds: 6));
+      if (_disposed || inFlight.aborted) {
+        req.abort();
+        return null;
+      }
+      if (res.statusCode != HttpStatus.partialContent &&
+          res.statusCode != HttpStatus.ok) {
+        await res.drain<void>();
+        return null;
+      }
+      await for (final chunk in res.timeout(const Duration(seconds: 8))) {
+        if (_disposed || inFlight.aborted) {
+          req.abort();
+          break;
+        }
+        if (chunk.isNotEmpty) {
+          inFlight.append(chunk);
+        }
+      }
+      if (!inFlight.aborted && inFlight.buffer.isNotEmpty) {
+        final bytes = Uint8List.fromList(inFlight.buffer);
+        _putCache(blockStart, bytes);
+        return bytes;
+      }
+    } catch (_) {
+    } finally {
+      inFlight.done = true;
+      inFlight.req = null;
+      if (identical(_inFlightBlocks[blockStart], inFlight)) {
+        _inFlightBlocks.remove(blockStart);
+      }
+      if (isHint && _activeHintBlockStart == blockStart) {
+        _activeHintBlockStart = null;
+      }
+      inFlight.notify();
+    }
+    return null;
   }
 
   @override
@@ -132,6 +256,8 @@ class BoundedRangeAudioSource extends StreamAudioSource {
     var cancelled = false;
     HttpClientRequest? activeReq;
     StreamSubscription<List<int>>? activeResSub;
+    Completer<void>? activeChunkDone;
+    void Function()? activeWake;
 
     late final StreamController<List<int>> controller;
     controller = StreamController<List<int>>(
@@ -145,6 +271,41 @@ class BoundedRangeAudioSource extends StreamAudioSource {
                 cursor += cached.length;
                 if (!controller.isClosed) controller.add(cached);
                 continue;
+              }
+
+              // If warmup() or hintSeek() is already fetching this block, tail its
+              // live buffer packet-by-packet so first audio flows without waiting for EOF.
+              final alignedStart = (cursor ~/ chunkSize) * chunkSize;
+              final inFlight = _inFlightBlocks[alignedStart];
+              if (inFlight != null && !inFlight.aborted) {
+                inFlight.hasReader = true;
+                activeWake = inFlight.notify;
+                while (!cancelled && !_disposed && !inFlight.aborted) {
+                  final availEnd = inFlight.start + inFlight.buffer.length;
+                  if (cursor < availEnd) {
+                    final takeEnd = math.min(availEnd, end);
+                    final slice = Uint8List.fromList(
+                      inFlight.buffer.sublist(
+                        cursor - inFlight.start,
+                        takeEnd - inFlight.start,
+                      ),
+                    );
+                    if (slice.isNotEmpty) {
+                      cursor += slice.length;
+                      if (!controller.isClosed) controller.add(slice);
+                      if (cursor >= end) break;
+                      continue;
+                    }
+                  }
+                  if (inFlight.done) break;
+                  await inFlight.waitForUpdate();
+                }
+                activeWake = null;
+                if (cancelled || _disposed) break;
+                if (cursor >= end) break;
+                if (cursor > alignedStart && inFlight.done && !inFlight.aborted) {
+                  continue;
+                }
               }
 
               final chunkEnd = math.min(cursor + chunkSize - 1, end - 1);
@@ -178,6 +339,7 @@ class BoundedRangeAudioSource extends StreamAudioSource {
               var receivedInChunk = 0;
 
               final chunkDone = Completer<void>();
+              activeChunkDone = chunkDone;
               activeResSub = res.timeout(const Duration(seconds: 10)).listen(
                 (data) {
                   if (cancelled || _disposed) return;
@@ -216,11 +378,12 @@ class BoundedRangeAudioSource extends StreamAudioSource {
               );
 
               await chunkDone.future;
+              activeChunkDone = null;
               await activeResSub?.cancel();
               activeResSub = null;
               activeReq = null;
 
-              if (receivedInChunk == 0) break;
+              if (receivedInChunk == 0 || cancelled || _disposed) break;
               _putCache(chunkStart, chunkBuilder.takeBytes());
               cursor += receivedInChunk;
             }
@@ -235,6 +398,11 @@ class BoundedRangeAudioSource extends StreamAudioSource {
       },
       onCancel: () async {
         cancelled = true;
+        activeWake?.call();
+        activeWake = null;
+        final pending = activeChunkDone;
+        activeChunkDone = null;
+        if (pending != null && !pending.isCompleted) pending.complete();
         await activeResSub?.cancel();
         activeResSub = null;
         try {
@@ -305,6 +473,14 @@ class BoundedRangeAudioSource extends StreamAudioSource {
 
   void dispose() {
     _disposed = true;
+    for (final inFlight in _inFlightBlocks.values.toList()) {
+      inFlight.aborted = true;
+      inFlight.notify();
+      try {
+        inFlight.req?.abort();
+      } catch (_) {}
+    }
+    _inFlightBlocks.clear();
     _chunkCache.clear();
     try {
       _http.close(force: true);

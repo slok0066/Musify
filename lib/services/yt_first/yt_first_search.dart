@@ -14,45 +14,63 @@ class YtTitles {
   const YtTitles._();
 
   static final RegExp _noiseGroup = RegExp(
-    r'[\(\[](?:[^\)\]]*\b(?:official|lyrics?|audio|video|visuali[sz]er|full song|remaster(?:ed)?|hd|4k|8k)\b[^\)\]]*)[\)\]]',
+    r'[\(\[](?:[^\)\]]*\b(?:official|lyrics?|lyrical|audio|video|visuali[sz]er|full\s*(?:song|video)|remaster(?:ed)?|hd|4k|8k|slowed|reverb|bass\s*boosted)\b[^\)\]]*)[\)\]]',
     caseSensitive: false,
   );
-  static final RegExp _separator = RegExp(r'\s+[-–—|]\s+');
+  static final RegExp _separator = RegExp(r'\s+(?:[-–—|]|//)\s+');
   static final RegExp _spaces = RegExp(r'\s+');
   static final RegExp _edgePunctuation = RegExp(r'^[\s\-–—|]+|[\s\-–—|]+$');
   static final RegExp _noiseStart = RegExp(
-    r'^(?:official|lyrics?|audio|video|music|full song|visuali[sz]er|remaster)',
+    r'^(?:official|lyrics?|lyrical|audio|video|music|full\s*(?:song|video)|visuali[sz]er|remaster|from\b)',
     caseSensitive: false,
   );
+  static final RegExp _hashtag = RegExp(r'#\S+');
 
   static ParsedYtTitle parse(String rawTitle, String fallbackArtist) {
-    final original = _tidy(rawTitle);
-    final uploader = _tidy(fallbackArtist);
+    final original = _tidy(rawTitle.replaceAll(_hashtag, ' '));
+    final uploader = _cleanUploader(_tidy(fallbackArtist));
 
     var title = _tidy(original.replaceAll(_noiseGroup, ' '));
     var artist = '';
 
-    final parts = title.split(_separator);
+    final parts = title
+        .split(_separator)
+        .map(_tidy)
+        .where((p) => p.isNotEmpty)
+        .toList();
     if (parts.length == 2) {
-      final left = _tidy(parts[0]);
-      final right = _tidy(parts[1]);
-      if (left.isNotEmpty && right.isNotEmpty) {
-        if (_noiseStart.hasMatch(right)) {
-          // `Song - Official Video`: the right side is not an artist.
-          title = left;
-        } else if (_noiseStart.hasMatch(left)) {
-          // `Official Video - Song`: the left side is not a title.
-          title = right;
-        } else {
-          title = left;
-          artist = right;
-        }
+      final left = parts[0];
+      final right = parts[1];
+      if (_noiseStart.hasMatch(right)) {
+        // `Song - Official Video`: the right side is not an artist.
+        title = left;
+      } else if (_noiseStart.hasMatch(left)) {
+        // `Official Video - Song`: the left side is not a title.
+        title = right;
+      } else {
+        title = left;
+        artist = right;
       }
+    } else if (parts.length > 2) {
+      // Multi-pipe Indian/YouTube titles like `Song | Movie | Cast | Singer`:
+      // keep the clean non-noise opening title rather than dumping all credits.
+      final firstClean = parts.firstWhere(
+        (p) => !_noiseStart.hasMatch(p),
+        orElse: () => parts.first,
+      );
+      title = firstClean;
     }
 
     if (title.isEmpty) title = original.isEmpty ? 'Unknown' : original;
     if (artist.isEmpty) artist = uploader.isEmpty ? 'Unknown' : uploader;
     return ParsedYtTitle(title: title, artist: artist);
+  }
+
+  static String _cleanUploader(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\s*-\s*Topic$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'VEVO$', caseSensitive: false), '')
+        .trim();
   }
 
   static String _tidy(String raw) {
@@ -76,6 +94,7 @@ class YtAudioCandidate {
     required this.url,
     required this.userAgent,
     required this.source,
+    this.contentLength,
   });
 
   final int itag;
@@ -84,8 +103,9 @@ class YtAudioCandidate {
   final int bitrateKbps;
   final String url;
   final String userAgent;
+  final int? contentLength;
 
-  /// `piped` or `youtube_explode_<client>`; only used in failure logs.
+  /// `innertube_android`, `piped`, or `youtube_explode_<client>`; used in failure logs.
   final String source;
 
   bool get isMp4 => container == YtContainer.mp4;

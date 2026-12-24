@@ -272,7 +272,9 @@ class SettingsCubit extends Cubit<SettingsState> {
     final path = await _backup.exportToFile();
     if (isClosed) return path;
     emit(state.copyWith(busy: false));
-    _message(path == null ? 'EXPORT FAILED' : 'BACKUP SAVED');
+    _message(path == null
+        ? 'EXPORT FAILED'
+        : 'SAVED TO DOWNLOAD/MUSIFY & DOWNLOADS');
     return path;
   }
 

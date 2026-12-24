@@ -11,18 +11,21 @@ import '../../../core/artwork_url.dart';
 import '../../../core/theme/swiss_tokens.dart';
 import '../../../core/theme/tactile_decorations.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../data/models/lyrics.dart';
 import '../../../data/models/track.dart';
 import '../../../data/repositories/music_repository.dart';
+import '../../../services/player/playback_service.dart';
 import '../../../services/service_locator.dart';
 import '../../cubits/library_cubit.dart';
 import '../../cubits/player_cubit.dart';
 import '../../cubits/settings_cubit.dart';
 import '../../widgets/artwork_color.dart';
 import '../../widgets/eight_d_calibration_sheet.dart';
+import '../../widgets/ringtone_sheet.dart';
 import '../../widgets/swiss_artwork.dart';
 import '../../widgets/tactile_slider.dart';
 import '../../widgets/track_options_sheet.dart';
-import 'lyrics_bottom_sheet.dart';
+import 'full_lyrics_screen.dart';
 import 'queue_bottom_sheet.dart';
 import 'sleep_timer_sheet.dart';
 
@@ -239,7 +242,7 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
             );
 
       await controller.initialize();
-      await controller.setVolume(0.0); // Strictly muted to preserve SoLoud audio
+      await controller.setVolume(0.0); // Strictly muted to preserve ExoPlayer audio
       await controller.setLooping(true); // ExoPlayer native seamless hardware looping
 
       final totalDur = controller.value.duration;
@@ -379,12 +382,14 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
                       .clamp(120.0, 380.0);
 
                   return SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints:
-                          BoxConstraints(minHeight: constraints.maxHeight),
-                      child: IntrinsicHeight(
-                        child: Column(
-                          children: [
+                    child: Column(
+                      children: [
+                        ConstrainedBox(
+                          constraints:
+                              BoxConstraints(minHeight: constraints.maxHeight),
+                          child: IntrinsicHeight(
+                            child: Column(
+                              children: [
                             _TopBar(
                               hasCanvas: hasCanvas,
                               canvasActive: showCanvas,
@@ -660,8 +665,6 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
                     padding: const EdgeInsets.fromLTRB(
                         SwissGrid.gutter, SwissGrid.sm, SwissGrid.gutter, 0),
                     child: _SeekSection(
-                      enabled: state.canSeek,
-                      buffered: state.bufferedFraction,
                       onSeek: player.seek,
                       onSeekHint: player.seekHint,
                     ),
@@ -754,10 +757,13 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
                         children: [
                           Expanded(
                             child: _StripSegment(
-                              icon: Icons.lyrics_outlined,
-                              label: 'LYRICS',
+                              icon: Icons.notifications_active_outlined,
+                              label: 'RINGTONE',
                               selected: false,
-                              onTap: () => showLyricsSheet(context, track),
+                              onTap: () {
+                                Haptics.commit();
+                                showRingtoneSheet(context, track);
+                              },
                             ),
                           ),
                           const SizedBox(width: 4),
@@ -800,11 +806,14 @@ class _FaceState extends State<_Face> with WidgetsBindingObserver {
                   ),
 
                   const SizedBox(height: SwissGrid.xl),
-                ],
-              ),
-            ),
-          ),
-        );
+                              ],
+                            ),
+                          ),
+                        ),
+                        _InlineLyricsSection(track: track),
+                      ],
+                    ),
+                  );
       },
     ),
   ),
@@ -1060,6 +1069,7 @@ class _StripSegment extends StatelessWidget {
         duration: const Duration(milliseconds: 140),
         curve: Curves.easeOut,
         height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? t.accent : Colors.transparent,
@@ -1075,13 +1085,13 @@ class _StripSegment extends StatelessWidget {
                 size: 13,
                 color: selected ? t.accentInk : t.inkMuted,
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 4),
               Text(
                 label,
                 style: SwissType.micro.copyWith(
                   color: selected ? t.accentInk : t.inkMuted,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 1.0,
+                  letterSpacing: 0.7,
                 ),
               ),
             ],
@@ -1097,12 +1107,8 @@ class _SeekSection extends StatelessWidget {
   const _SeekSection({
     required this.onSeek,
     required this.onSeekHint,
-    this.enabled,
-    this.buffered,
   });
 
-  final bool? enabled;
-  final double? buffered;
   final ValueChanged<Duration> onSeek;
   final ValueChanged<Duration> onSeekHint;
 
@@ -1201,10 +1207,282 @@ class _DownloadBanner extends StatelessWidget {
               thumbWidth: 8,
               thumbHeight: 12,
               enabled: false,
-              onChanged: (_) {},
+            onChanged: (_) {},
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _InlineLyricsSection extends StatefulWidget {
+  const _InlineLyricsSection({required this.track});
+
+  final Track track;
+
+  @override
+  State<_InlineLyricsSection> createState() => _InlineLyricsSectionState();
+}
+
+class _InlineLyricsSectionState extends State<_InlineLyricsSection> {
+  final ScrollController _previewScroll = ScrollController();
+  final List<GlobalKey> _lineKeys = [];
+
+  Lyrics? _lyrics;
+  bool _loading = true;
+  bool _failed = false;
+  int _active = -1;
+  String? _loadToken;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_InlineLyricsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) {
+      _detachPosition();
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachPosition();
+    _previewScroll.dispose();
+    super.dispose();
+  }
+
+  void _detachPosition() {
+    if (locator.isRegistered<PlaybackService>()) {
+      locator<PlaybackService>().position.removeListener(_onPosition);
+    }
+  }
+
+  Future<void> _load() async {
+    final token = widget.track.id;
+    _loadToken = token;
+    _lineKeys.clear();
+    setState(() {
+      _lyrics = null;
+      _loading = true;
+      _failed = false;
+      _active = -1;
+    });
+
+    try {
+      if (!locator.isRegistered<MusicRepository>()) {
+        if (!mounted || _loadToken != token) return;
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+        return;
+      }
+      final lyrics = await locator<MusicRepository>().lyricsFor(widget.track);
+      if (!mounted || _loadToken != token) return;
+      _lineKeys
+        ..clear()
+        ..addAll(
+          List<GlobalKey>.generate(
+            lyrics?.lines.length ?? 0,
+            (_) => GlobalKey(),
+          ),
+        );
+      setState(() {
+        _lyrics = lyrics;
+        _loading = false;
+        _failed = lyrics == null;
+      });
+      if (lyrics != null &&
+          lyrics.synced &&
+          locator.isRegistered<PlaybackService>()) {
+        locator<PlaybackService>().position.addListener(_onPosition);
+        _onPosition(jump: true);
+      }
+    } catch (_) {
+      if (!mounted || _loadToken != token) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  void _onPosition({bool jump = false}) {
+    final lyrics = _lyrics;
+    if (lyrics == null || !lyrics.synced || !mounted) return;
+    if (!locator.isRegistered<PlaybackService>()) return;
+    final index = lyrics.activeIndex(locator<PlaybackService>().position.value);
+    if (index == _active && !jump) return;
+    setState(() => _active = index);
+    if (index < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      revealLyricLine(
+        controller: _previewScroll,
+        keys: _lineKeys,
+        index: index,
+        totalLines: lyrics.lines.length,
+        isMounted: () => mounted,
+      );
+    });
+  }
+
+  void _openFullLyrics() {
+    Haptics.tap();
+    final playerCubit = context.read<PlayerCubit>();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => BlocProvider<PlayerCubit>.value(
+          value: playerCubit,
+          child: FullLyricsScreen(
+            track: widget.track,
+            lyrics: _lyrics,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = SwissTokens.of(context);
+    final lyrics = _lyrics;
+    final subtitle = _loading
+        ? 'FETCHING…'
+        : _failed || lyrics == null || lyrics.isEmpty
+            ? 'UNAVAILABLE'
+            : lyrics.synced
+                ? 'SYNCED'
+                : 'PLAIN TEXT';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SwissGrid.gutter,
+        SwissGrid.xs,
+        SwissGrid.gutter,
+        SwissGrid.huge,
+      ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _openFullLyrics,
+        child: Container(
+          width: double.infinity,
+          height: 312,
+          padding: const EdgeInsets.all(SwissGrid.lg),
+          decoration: BoxDecoration(
+            color: t.surfaceRaised,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: t.hairline, width: 1),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'LYRICS',
+                          style: SwissType.label.copyWith(color: t.ink),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: SwissType.micro.copyWith(color: t.inkFaint),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: SwissGrid.sm),
+                  TactileIconKeycap(
+                    icon: Icons.open_in_full_rounded,
+                    size: 34,
+                    iconSize: 16,
+                    ghost: true,
+                    tint: t.inkMuted,
+                    tooltip: 'Expand lyrics',
+                    onPressed: _openFullLyrics,
+                  ),
+                ],
+              ),
+              const SizedBox(height: SwissGrid.md),
+              Container(height: 1, color: t.hairline),
+              const SizedBox(height: SwissGrid.md),
+              Expanded(
+                child: _loading
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = 0; i < 4; i++) ...[
+                            SwissSkeleton(
+                              height: 16,
+                              width: 160 + (i % 3) * 55,
+                            ),
+                            if (i < 3) const SizedBox(height: SwissGrid.md),
+                          ],
+                        ],
+                      )
+                    : (_failed || lyrics == null || lyrics.isEmpty)
+                        ? Align(
+                            alignment: Alignment.topLeft,
+                            child: Text(
+                              'No lyrics found for “${widget.track.title}”. Tap to open full view or use RINGTONE above.',
+                              style:
+                                  SwissType.bodySm.copyWith(color: t.inkMuted),
+                            ),
+                          )
+                        : ListView.builder(
+                            controller: _previewScroll,
+                            physics: const NeverScrollableScrollPhysics(),
+                            padding: EdgeInsets.zero,
+                            itemCount: lyrics.lines.length,
+                            itemBuilder: (context, i) {
+                              final line = lyrics.lines[i];
+                              final active = lyrics.synced && i == _active;
+                              final isPast =
+                                  lyrics.synced && _active >= 0 && i < _active;
+                              return Padding(
+                                key: _lineKeys[i],
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 7),
+                                child: Text(
+                                  line.text.isEmpty ? '…' : line.text,
+                                  style: SwissType.body.copyWith(
+                                    color: !lyrics.synced
+                                        ? t.ink
+                                        : active
+                                            ? t.accent
+                                            : (isPast
+                                                ? t.inkFaint
+                                                : t.inkMuted),
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : (lyrics.synced
+                                            ? FontWeight.w600
+                                            : FontWeight.w500),
+                                    fontSize: !lyrics.synced
+                                        ? 15.5
+                                        : (active ? 18.5 : 15.5),
+                                    height: 1.4,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

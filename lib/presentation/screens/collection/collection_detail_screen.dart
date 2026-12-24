@@ -547,7 +547,7 @@ class _CollectionBody extends StatelessWidget {
               label: 'SHUFFLE PLAY',
               onTap: () {
                 Navigator.of(sheetContext).maybePop();
-                _playAll(sheetContext, shuffle: true);
+                _playAll(context, shuffle: true);
               },
             ),
             _SheetAction(

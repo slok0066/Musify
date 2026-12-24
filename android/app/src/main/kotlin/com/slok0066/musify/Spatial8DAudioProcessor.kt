@@ -1,4 +1,4 @@
-package com.musify.musify
+package com.slok0066.musify
 
 import android.os.Handler
 import android.os.Looper
@@ -86,7 +86,7 @@ object Spatial8DDspState {
 /**
  * Real-time Media3 [BaseAudioProcessor] implementing:
  * - 10-band parametric EQ + Bass Boost
- * - 8D spatial audio (orbit panning, Haas ITD ear delay, dynamic 3.2-16 kHz rear LPF, hall reverb)
+ * - 8D spatial audio (orbit panning, 0.64 ms Haas ITD, asymmetric head-shadow & 3.2-16 kHz rear LPF, stereo hall reverb)
  * - Optional 256-point Radix-2 FFT spectrum feed for Flutter [FftVisualizer]
  */
 class Spatial8DAudioProcessor : BaseAudioProcessor() {
@@ -104,11 +104,22 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
     private var channels: Int = 2
     private var isFloatPcm: Boolean = false
 
-    // Smoothly ramped wet mix (0..1) so toggling 8D never clicks.
+    // Smoothly ramped wet mix (0..1) and persistent orbit state so toggling/sweeping 8D never clicks.
     private var wet8DEnvelope: Float = if (Spatial8DDspState.enabled8D) 1.0f else 0.0f
     private var orbitPhaseRad: Double = Spatial8DDspState.currentOrbitRadians()
+    private var orbitSampleCounter: Int = 0
+    private var panGainL: Float = 0.68f
+    private var panGainR: Float = 0.68f
+    private var targetPanGainL: Float = 0.68f
+    private var targetPanGainR: Float = 0.68f
+    private var delayL: Float = 0.0f
+    private var delayR: Float = 0.0f
+    private var targetDelayL: Float = 0.0f
+    private var targetDelayR: Float = 0.0f
+    private var rearBloom: Float = 0.0f
+    private var targetRearBloom: Float = 0.0f
 
-    // Biquad filter states: [0..9] = 10 EQ bands, [10] = bass shelf, [11] = rear low-pass.
+    // Biquad filter states: [0..9] = 10 EQ bands, [10] = bass shelf, [11] = head-shadow / rear low-pass.
     private val eqZ1L = FloatArray(12)
     private val eqZ2L = FloatArray(12)
     private val eqZ1R = FloatArray(12)
@@ -118,11 +129,12 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
     private var cachedEqSampleRate: Int = -1
     private val eqCoeffs = AtomicReference<Array<BiquadCoeffs>?>(null)
     private var bassCoeffs: BiquadCoeffs = BiquadCoeffs(1f, 0f, 0f, 0f, 0f)
-    private var lpfCoeffs: BiquadCoeffs = BiquadCoeffs(1f, 0f, 0f, 0f, 0f)
+    private var lpfCoeffsL: BiquadCoeffs = BiquadCoeffs(1f, 0f, 0f, 0f, 0f)
+    private var lpfCoeffsR: BiquadCoeffs = BiquadCoeffs(1f, 0f, 0f, 0f, 0f)
 
-    // Micro Haas ITD delay buffer for binaural depth (~up to 2 ms).
-    private var itdBufferL = FloatArray(128)
-    private var itdBufferR = FloatArray(128)
+    // Micro Haas ITD delay buffer for binaural depth (size must stay power of 2).
+    private var itdBufferL = FloatArray(256)
+    private var itdBufferR = FloatArray(256)
     private var itdIdx = 0
 
     // 4-comb + 2-allpass Freeverb-style stereo hall reverb buffers (tuned for 44.1/48k).
@@ -210,18 +222,22 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
         val envStep = 1.0f / max(1f, sampleRate * 0.35f)
         val periodSec = Spatial8DDspState.orbitSeconds.coerceIn(5.0, 20.0)
         val phaseStep = (2.0 * PI) / (periodSec * sampleRate)
+        val maxItdSamples = (sampleRate * 0.00064).toFloat().coerceIn(1.0f, 128.0f)
 
-        // Keep orbit synchronized with global clock on resume/seek without jumps on long streams.
-        if (want8D && wet8DEnvelope < 0.01f) {
+        // Reset stale 8D delay/reverb tails & snap orbit targets before fading up from silence.
+        if (want8D && wet8DEnvelope <= 0.0005f) {
+            reset8DTails()
             orbitPhaseRad = Spatial8DDspState.currentOrbitRadians()
+            updateOrbitTargets(orbitPhaseRad, maxItdSamples, rearLpfOn)
+            panGainL = targetPanGainL
+            panGainR = targetPanGainR
+            delayL = targetDelayL
+            delayR = targetDelayR
+            rearBloom = targetRearBloom
+            orbitSampleCounter = 0
         }
 
-        var lpfSampleCounter = 0
-        var panGainL = 1.0f
-        var panGainR = 1.0f
-        var delayL = 0
-        var delayR = 0
-        val maxItdSamples = ((sampleRate * 0.00034).toInt()).coerceIn(1, 32)
+        val mask = itdBufferL.size - 1
 
         for (i in 0 until frameCount) {
             var left: Float
@@ -254,7 +270,10 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
             if (want8D) {
                 if (wet8DEnvelope < 1.0f) wet8DEnvelope = min(1.0f, wet8DEnvelope + envStep)
             } else {
-                if (wet8DEnvelope > 0.0f) wet8DEnvelope = max(0.0f, wet8DEnvelope - envStep)
+                if (wet8DEnvelope > 0.0f) {
+                    wet8DEnvelope = max(0.0f, wet8DEnvelope - envStep)
+                    if (wet8DEnvelope == 0.0f) reset8DTails()
+                }
             }
 
             val wet8D = wet8DEnvelope
@@ -262,56 +281,51 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
                 orbitPhaseRad += phaseStep
                 if (orbitPhaseRad > 2.0 * PI) orbitPhaseRad -= 2.0 * PI
 
-                if ((lpfSampleCounter and 63) == 0) {
-                    val sinT = sin(orbitPhaseRad).toFloat()
-                    val cosT = cos(orbitPhaseRad).toFloat()
-                    val pan = 0.85f * sinT // -0.85 .. +0.85
-
-                    // Constant-power stereo pan + slight rear attenuation for depth.
-                    val angle = (pan + 1.0f) * (PI.toFloat() * 0.25f)
-                    val rearDepth = 0.90f + 0.10f * ((cosT + 1.0f) * 0.5f)
-                    panGainL = cos(angle) * 1.4142f * rearDepth
-                    panGainR = sin(angle) * 1.4142f * rearDepth
-
-                    val itd = (abs(sinT) * maxItdSamples).toInt()
-                    if (sinT >= 0f) {
-                        delayL = itd
-                        delayR = 0
-                    } else {
-                        delayL = 0
-                        delayR = itd
-                    }
-
-                    if (rearLpfOn) {
-                        val frontFactor = ((cosT + 1.0f) * 0.5f).toDouble()
-                        val cutoff = 3200.0 + (12800.0 * frontFactor)
-                        updateLowPassInto(cutoff, sampleRate.toDouble(), lpfCoeffs)
-                    }
+                if ((orbitSampleCounter and 31) == 0) {
+                    updateOrbitTargets(orbitPhaseRad, maxItdSamples, rearLpfOn)
                 }
-                lpfSampleCounter++
+                orbitSampleCounter++
 
-                // Micro Haas ear arrival delay for headphone localization.
-                val mask = itdBufferL.size - 1
+                // Smooth per-sample tracking prevents zipper/staircase modulation & ITD clicks.
+                val paramSmooth = 0.08f
+                panGainL += (targetPanGainL - panGainL) * paramSmooth
+                panGainR += (targetPanGainR - panGainR) * paramSmooth
+                delayL += (targetDelayL - delayL) * paramSmooth
+                delayR += (targetDelayR - delayR) * paramSmooth
+                rearBloom += (targetRearBloom - rearBloom) * paramSmooth
+
+                // Linear-interpolated Haas ear arrival delay for artifact-free headphone localization.
                 itdBufferL[itdIdx] = left
                 itdBufferR[itdIdx] = right
-                val delayedL = itdBufferL[(itdIdx - delayL) and mask]
-                val delayedR = itdBufferR[(itdIdx - delayR) and mask]
+                val delayedL = readFractionalDelay(itdBufferL, itdIdx, mask, delayL)
+                val delayedR = readFractionalDelay(itdBufferR, itdIdx, mask, delayR)
                 itdIdx = (itdIdx + 1) and mask
 
-                // Keep a tiny center bleed so mono/hard-panned vocals never disappear cleanly in one ear.
-                val spL = delayedL * panGainL * 0.92f + delayedR * panGainL * 0.08f
-                val spR = delayedR * panGainR * 0.92f + delayedL * panGainR * 0.08f
+                // Focus wide stereo slightly so centered vocals & panned instruments orbit together cleanly.
+                val mid = (delayedL + delayedR) * 0.5f
+                val side = (delayedL - delayedR) * 0.5f
+                val focusedL = mid + side * 0.68f
+                val focusedR = mid - side * 0.68f
 
-                val filtL = if (rearLpfOn) applyBiquadL(11, spL, lpfCoeffs) else spL
-                val filtR = if (rearLpfOn) applyBiquadR(11, spR, lpfCoeffs) else spR
+                // Widen azimuth separation with minimal natural crossfeed.
+                val spL = (focusedL * 0.94f + focusedR * 0.06f) * panGainL
+                val spR = (focusedR * 0.94f + focusedL * 0.06f) * panGainR
 
-                // Stereo Schroeder/Freeverb hall reverb.
-                val inputMix = (filtL + filtR) * 0.015f
-                val revL = processReverbL(inputMix)
-                val revR = processReverbR(inputMix)
+                val filtL = if (rearLpfOn) applyBiquadL(11, spL, lpfCoeffsL) else spL
+                val filtR = if (rearLpfOn) applyBiquadR(11, spR, lpfCoeffsR) else spR
 
-                val dry = 1.0f - (reverbMix * wet8D * 0.35f)
-                val wetRev = reverbMix * wet8D * 1.4f
+                // Stereo-aware Schroeder/Freeverb hall reverb weighted toward the orbiting source + rear bloom.
+                val revInL = (filtL * 0.78f + filtR * 0.22f) * 0.024f
+                val revInR = (filtR * 0.78f + filtL * 0.22f) * 0.024f
+                val revL = processReverbChannel(
+                    revInL, combBufL, combIdxL, scaledCombL, combFilterL, apBufL, apIdxL, scaledApL,
+                )
+                val revR = processReverbChannel(
+                    revInR, combBufR, combIdxR, scaledCombR, combFilterR, apBufR, apIdxR, scaledApR,
+                )
+
+                val dry = 1.0f - (reverbMix * wet8D * (0.18f + 0.10f * rearBloom))
+                val wetRev = reverbMix * wet8D * (1.15f + 0.30f * rearBloom)
                 val procL = filtL * dry + revL * wetRev
                 val procR = filtR * dry + revR * wetRev
 
@@ -355,12 +369,66 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onFlush() {
-        eqZ1L.fill(0f)
-        eqZ2L.fill(0f)
-        eqZ1R.fill(0f)
-        eqZ2R.fill(0f)
+    private fun updateOrbitTargets(
+        phaseRad: Double,
+        maxItdSamples: Float,
+        rearLpfOn: Boolean,
+    ) {
+        val sinT = sin(phaseRad).toFloat()
+        val cosT = cos(phaseRad).toFloat()
+        val pan = 0.88f * sinT
+
+        val angle = (pan + 1.0f) * (PI.toFloat() * 0.25f)
+        val rearDepth = 0.80f + 0.20f * ((cosT + 1.0f) * 0.5f)
+        // Clean gain scaling keeps peaks below +/-0.85 softLimit knee without overdrive.
+        targetPanGainL = cos(angle) * 0.96f * rearDepth
+        targetPanGainR = sin(angle) * 0.96f * rearDepth
+        targetRearBloom = max(0f, -cosT)
+
+        val itd = abs(sinT) * maxItdSamples
+        if (sinT >= 0f) {
+            targetDelayL = itd
+            targetDelayR = 0f
+        } else {
+            targetDelayL = 0f
+            targetDelayR = itd
+        }
+
+        if (rearLpfOn) {
+            // Asymmetric ear head-shadow (near ~16 kHz, far -> ~2.4 kHz) + rear occlusion (cosT < 0 -> ~3.2 kHz).
+            val shadowL = max(0f, sinT).toDouble()
+            val shadowR = max(0f, -sinT).toDouble()
+            val rearOcclusion = targetRearBloom.toDouble()
+            val cutRear = 16000.0 * (3200.0 / 16000.0).pow(rearOcclusion)
+            val cutL = min(16000.0 * (2400.0 / 16000.0).pow(shadowL), cutRear)
+            val cutR = min(16000.0 * (2400.0 / 16000.0).pow(shadowR), cutRear)
+            val sr = sampleRate.toDouble()
+            updateLowPassInto(cutL, sr, lpfCoeffsL)
+            updateLowPassInto(cutR, sr, lpfCoeffsR)
+        }
+    }
+
+    private fun readFractionalDelay(
+        buf: FloatArray,
+        writeIdx: Int,
+        mask: Int,
+        delaySamples: Float,
+    ): Float {
+        val d = delaySamples.coerceIn(0f, (mask - 2).toFloat())
+        val d0 = d.toInt()
+        val frac = d - d0
+        val s0 = buf[(writeIdx - d0) and mask]
+        val s1 = buf[(writeIdx - d0 - 1) and mask]
+        return s0 + (s1 - s0) * frac
+    }
+
+    private fun reset8DTails() {
+        rearBloom = 0f
+        targetRearBloom = 0f
+        eqZ1L[11] = 0f
+        eqZ2L[11] = 0f
+        eqZ1R[11] = 0f
+        eqZ2R[11] = 0f
         itdBufferL.fill(0f)
         itdBufferR.fill(0f)
         combFilterL.fill(0f)
@@ -371,16 +439,30 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
         for (b in apBufR) b.fill(0f)
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onFlush() {
+        eqZ1L.fill(0f)
+        eqZ2L.fill(0f)
+        eqZ1R.fill(0f)
+        eqZ2R.fill(0f)
+        reset8DTails()
+    }
+
     override fun onReset() {
         onFlush()
         activeFormat = AudioFormat.NOT_SET
     }
 
+    /**
+     * C1-continuous soft knee starting at +/-0.85 (matching value and slope=1.0)
+     * so hot peaks saturate gently toward +/-0.99 instead of tearing at a threshold jump.
+     */
     private fun softLimit(x: Float): Float {
-        if (x > 0.92f || x < -0.92f) {
-            return tanh(x * 0.95).toFloat()
-        }
-        return x
+        val ax = abs(x)
+        if (ax <= 0.85f) return x
+        val sign = if (x >= 0f) 1.0f else -1.0f
+        val excess = ((ax - 0.85f) / 0.14f).toDouble()
+        return sign * (0.85f + 0.14f * tanh(excess).toFloat())
     }
 
     private fun applyBiquadL(idx: Int, x: Float, c: BiquadCoeffs): Float {
@@ -407,52 +489,39 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
         return y
     }
 
-    private fun processReverbL(input: Float): Float {
+    private fun processReverbChannel(
+        input: Float,
+        combBuf: Array<FloatArray>,
+        combIdx: IntArray,
+        scaledComb: IntArray,
+        combFilter: FloatArray,
+        apBuf: Array<FloatArray>,
+        apIdx: IntArray,
+        scaledAp: IntArray,
+    ): Float {
         var out = 0f
         val damp = 0.50f
         val damp1 = 1.0f - damp
         val feedback = 0.72f * 0.28f + 0.70f // Freeverb roomSize 0.72 scaling
         for (i in 0 until 4) {
-            val buf = combBufL[i]
-            val idx = combIdxL[i]
+            val buf = combBuf[i]
+            val idx = combIdx[i]
             val y = buf[idx]
-            combFilterL[i] = y * damp1 + combFilterL[i] * damp
-            buf[idx] = input + combFilterL[i] * feedback
-            combIdxL[i] = (idx + 1) % scaledCombL[i]
+            val lp = y * damp1 + combFilter[i] * damp
+            combFilter[i] = if (abs(lp) < 1e-20f) 0f else lp
+            buf[idx] = input + combFilter[i] * feedback
+            combIdx[i] = (idx + 1) % scaledComb[i]
             out += y
         }
         for (i in 0 until 2) {
-            val buf = apBufL[i]
-            val idx = apIdxL[i]
+            val buf = apBuf[i]
+            val idx = apIdx[i]
             val bufOut = buf[idx]
-            buf[idx] = out + bufOut * 0.5f
-            apIdxL[i] = (idx + 1) % scaledApL[i]
-            out = bufOut - out
-        }
-        return out
-    }
-
-    private fun processReverbR(input: Float): Float {
-        var out = 0f
-        val damp = 0.50f
-        val damp1 = 1.0f - damp
-        val feedback = 0.72f * 0.28f + 0.70f
-        for (i in 0 until 4) {
-            val buf = combBufR[i]
-            val idx = combIdxR[i]
-            val y = buf[idx]
-            combFilterR[i] = y * damp1 + combFilterR[i] * damp
-            buf[idx] = input + combFilterR[i] * feedback
-            combIdxR[i] = (idx + 1) % scaledCombR[i]
-            out += y
-        }
-        for (i in 0 until 2) {
-            val buf = apBufR[i]
-            val idx = apIdxR[i]
-            val bufOut = buf[idx]
-            buf[idx] = out + bufOut * 0.5f
-            apIdxR[i] = (idx + 1) % scaledApR[i]
-            out = bufOut - out
+            // Unitary Schroeder allpass: v = x + g*bufOut, y = bufOut - g*v (flat |H(w)| = 1.0).
+            val v = out + bufOut * 0.5f
+            buf[idx] = if (abs(v) < 1e-20f) 0f else v
+            apIdx[i] = (idx + 1) % scaledAp[i]
+            out = bufOut - v * 0.5f
         }
         return out
     }
@@ -494,7 +563,10 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
 
         val bassDb = (Spatial8DDspState.bassBoost.coerceIn(0.0f, 4.0f) * 3.5).coerceIn(0.0, 14.0)
         bassCoeffs = computeLowShelf(95.0, sr, slope = 0.75, dbGain = bassDb)
-        lpfCoeffs = computeLowPass(16000.0, sr)
+        if (force) {
+            lpfCoeffsL = computeLowPass(16000.0, sr)
+            lpfCoeffsR = computeLowPass(16000.0, sr)
+        }
     }
 
     private fun updateLowPassInto(freq: Double, sr: Double, target: BiquadCoeffs) {

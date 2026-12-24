@@ -81,7 +81,7 @@ class AppUpdateInfo {
 /// Service that checks for remote updates and renders the update modal.
 class UpdateService {
   static const MethodChannel _notifChannel =
-      MethodChannel('com.musify.musify/update_notification');
+      MethodChannel('com.slok0066.musify/update_notification');
 
   final Dio _dio;
   bool _dismissedThisSession = false;
